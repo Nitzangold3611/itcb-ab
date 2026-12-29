@@ -121,5 +121,8 @@ test("Google Forms history: one card per person with a line per year, merged by 
   const y = await call("POST", "admin/import-forms", { rows: [R({ d: "2026-02-10", first: "גל", last: "אור", email: "gal@example.com", kind: "new" })], rule: "year" }, admin); assert.equal((await all()).vols.find((v) => v.last === "אור").until, "2027-02-10"); assert.equal(y.d.cards, 1);
   assert.equal((await call("POST", "admin/import-forms", { rows, rule: "date" }, admin)).s, 400);
   const yr = +(await all()).today.slice(0, 4), f = await call("POST", "admin/import-forms", { rows: [R({ d: `${yr - 1}-03-05`, first: "נועה", last: "בר", email: "noa@example.com" }), R({ d: `${yr - 4}-06-01`, first: "עדי", last: "גל", email: "adi@example.com" })], rule: "date", until: `${yr + 1}-01-31` }, admin);
-  assert.equal(f.d.expired, 1); const v = (await all()).vols; assert.equal(v.find((x) => x.last === "בר").until, `${yr + 1}-01-31`); assert.equal(v.find((x) => x.last === "גל").until, `${yr - 3}-12-31`);
+  assert.equal(f.d.expired, 1);
+  const act = await call("POST", "admin/import-forms", { rows: [R({ d: `${yr - 1}-04-01`, first: "שיר", last: "לב", email: "shir@example.com" }), R({ d: `${yr - 1}-04-02`, first: "דן", last: "רז", email: "dan@example.com" }), R({ d: `${yr - 1}-04-03`, first: "מאי", last: "טל", email: "" })], rule: "date", until: `${yr + 1}-01-31`, active: [" SHIR@example.com", "מאי  טל"] }, admin);
+  assert.equal(act.d.inactive, 1); const w = (await all()).vols; assert.equal(w.find((x) => x.last === "רז").inactive, true); assert.equal(w.find((x) => x.last === "לב").inactive, false); assert.equal(w.find((x) => x.first === "מאי").inactive, false);
+  const v = (await all()).vols; assert.equal(v.find((x) => x.last === "בר").until, `${yr + 1}-01-31`); assert.equal(v.find((x) => x.last === "גל").until, `${yr - 3}-12-31`);
 });

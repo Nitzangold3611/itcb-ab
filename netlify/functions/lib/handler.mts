@@ -283,8 +283,12 @@ async function route(req: Request, context: Context): Promise<Response> {
       const a: App = { id: randomUUID(), kind, st: "approved", created, f, files, log: [{ t: created, who: `${first} ${last}`, a: "הבקשה הוגשה ב-Google Forms" }, { t: Date.now(), who: me.name, a: "יובאה כבקשה מאושרת" }], volId: v.id, src };
       await put("app/" + a.id, a); done.add(src); touched.set(v.id, v); out.added++;
     }
+    // An optional list of who is active today (emails or full names): everyone else from the sheet keeps a card and its history, marked not active.
+    const active = Array.isArray(b.active) ? new Set<string>(b.active.map((x: unknown) => txt(x, 200).replace(/\s+/g, " ").toLowerCase()).filter(Boolean)) : null;
+    let inactive = 0;
+    if (active?.size) for (const v of touched.values()) if (!active.has(v.email) && !active.has(nameKey(v.first, v.last))) { v.inactive = true; inactive++; v.events.push(ev("status", "סומן/ה כלא פעיל/ה", me.name, now, { note: "לא ברשימת החברים הפעילים בזמן הייבוא" })); }
     for (const v of touched.values()) await put("vol/" + v.id, v);
-    return json({ ...out, expired: [...touched.values()].filter((v) => v.until < now).length });
+    return json({ ...out, inactive, expired: [...touched.values()].filter((v) => !v.inactive && v.until < now).length });
   }
   if (p[1] === "vols" && p[2]) {
     const v = await get<Vol>("vol/" + p[2]);

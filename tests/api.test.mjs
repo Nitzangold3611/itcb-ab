@@ -113,6 +113,15 @@ test("an import that was cut off (requests saved, cards not) heals on the next i
   const r = await call("POST", "admin/import-forms", { rows: [row], rule: "old" }, admin); assert.equal(r.d.added, 1); assert.equal(r.d.cards, 1);
   const d = await all(); assert.ok(!d.apps.some((a) => a.id === "orphan-1")); const v = d.vols.find((x) => x.email === "hen@example.com"); assert.equal(d.apps.filter((a) => a.volId === v.id).length, 1);
 });
+test("active list: cards on it stay active, the rest become not active, and nothing changes on an empty or unmatched list", async () => {
+  const before = (await all()).vols, keep = before.filter((v) => v.email).slice(0, 2);
+  assert.equal((await call("POST", "admin/active", { active: [] }, admin)).s, 400); assert.equal((await call("POST", "admin/active", { active: ["nobody@example.com"] }, admin)).s, 400);
+  const dry = await call("POST", "admin/active", { active: [keep[0].email.toUpperCase(), `${keep[1].first}  ${keep[1].last}`, "ghost@example.com"], dry: true }, admin); assert.equal(dry.d.active, 2); assert.equal(dry.d.off, before.length - 2); assert.deepEqual(dry.d.missing, ["ghost@example.com"]);
+  assert.deepEqual((await all()).vols.map((v) => v.inactive).sort(), before.map((v) => v.inactive).sort());
+  const r = await call("POST", "admin/active", { active: [keep[0].email, `${keep[1].first} ${keep[1].last}`] }, admin); assert.equal(r.d.active, 2);
+  const after = (await all()).vols; assert.equal(after.filter((v) => !v.inactive).length, 2); assert.equal(after.length, before.length); assert.equal(after.find((v) => v.id !== keep[0].id && v.id !== keep[1].id).events.at(-1).title, "סומן/ה כלא פעיל/ה");
+  await call("POST", "admin/active", { active: before.filter((v) => !v.inactive).map((v) => v.email || `${v.first} ${v.last}`) }, admin);
+});
 test("requests from another site are refused", async () => { assert.equal((await call("POST", "apply", NEW(), null, { origin: "https://evil.example" })).s, 403); });
 test("Google Forms history: one card per person with a line per year, merged by email or name, and a second import adds nothing", async () => {
   const R = (o) => ({ t: o.d + " 10:00", first: "רון", last: "שדה", work: "חברה", role: "QA", email: "ron@example.com", phone: "0500000000", kind: "renew", joinYear: "2015", prevItcb: ["שיווק"], wantItcb: ["אקרדיטציה"], commit: true, ...o });

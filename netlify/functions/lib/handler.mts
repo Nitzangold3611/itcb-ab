@@ -296,6 +296,19 @@ async function route(req: Request, context: Context): Promise<Response> {
     await Promise.all(newApps.map((a) => put("app/" + a.id, a)));
     return json({ ...out, inactive, expired: [...touched.values()].filter((v) => !v.inactive && v.until < now).length });
   }
+  // One list of who is active today (emails or full names): cards on it become active, all the others not active. Nothing is deleted.
+  if (is("POST", "admin", "active")) {
+    const want = new Set<string>((Array.isArray(b.active) ? b.active : []).map((x: unknown) => txt(x, 200).replace(/\s+/g, " ").toLowerCase()).filter(Boolean));
+    if (!want.size) return err("צריך לכתוב לפחות מייל או שם אחד");
+    const vols = await list<Vol>("vol/"), key = (v: Vol) => (v.first + " " + v.last).replace(/\s+/g, " ").trim().toLowerCase(), on = (v: Vol) => (!!v.email && want.has(v.email)) || want.has(key(v));
+    const found = new Set(vols.filter(on).flatMap((v) => [v.email, key(v)])), missing = [...want].filter((x) => !found.has(x));
+    if (!vols.some(on)) return err("אף אחד מהרשימה לא נמצא בכרטיסים. לא שונה דבר");
+    if (b.dry) return json({ active: vols.filter(on).length, off: vols.filter((v) => !on(v)).length, missing });
+    const changed: Vol[] = [];
+    for (const v of vols) { const off = !on(v); if (off === v.inactive) continue; v.inactive = off; v.events.push(ev("status", off ? "סומן/ה כלא פעיל/ה" : "הוחזר/ה לפעיל/ה", me.name, today(), { note: "עדכון רשימת החברים הפעילים" })); changed.push(v); }
+    await Promise.all(changed.map((v) => put("vol/" + v.id, v)));
+    return json({ active: vols.filter(on).length, off: vols.filter((v) => !on(v)).length, changed: changed.length, missing });
+  }
   if (p[1] === "vols" && p[2]) {
     const v = await get<Vol>("vol/" + p[2]);
     if (!v) return err("הכרטיס לא נמצא", 404);

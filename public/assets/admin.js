@@ -93,13 +93,13 @@ const VF = [['all', 'כולם', () => true], ['active', 'פעילים', (v) => v
 function drawVols() {
   const f = VF.find((x) => x[0] === vfilter), s = q.trim().toLowerCase();
   const list = D.vols.filter(f[2]).filter((v) => !s || `${v.first} ${v.last} ${v.email} ${v.work} ${v.phone}`.toLowerCase().includes(s)).sort((a, b) => (a.first + a.last).localeCompare(b.first + b.last, 'he'));
-  $('view').innerHTML = `<div class="head"><div class="chips">${VF.map(([k, t, fn]) => `<button data-f="${k}" aria-pressed="${vfilter === k}">${t} (${D.vols.filter(fn).length})</button>`).join('')}</div><div class="acts"><button class="go sm" id="addV">הוספת מתנדב</button><button class="sm" id="impV">ייבוא מ-Excel</button><button class="sm" id="expV">ייצוא ל-CSV</button></div></div>
+  $('view').innerHTML = `<div class="head"><div class="chips">${VF.map(([k, t, fn]) => `<button data-f="${k}" aria-pressed="${vfilter === k}">${t} (${D.vols.filter(fn).length})</button>`).join('')}</div><div class="acts"><button class="go sm" id="addV">הוספת מתנדב</button><button class="sm" id="impV">ייבוא מ-Excel</button><button class="sm" id="actV">עדכון רשימת הפעילים</button><button class="sm" id="expV">ייצוא ל-CSV</button></div></div>
 <label class="note" style="display:block;margin-bottom:12px">חיפוש<input id="q" type="search" value="${E(q)}" placeholder="שם, מייל, מקום עבודה"></label>
 <div class="card" id="vl">${list.length ? list.map((v) => { const [c, t] = vst(v); return `<button class="item" data-vol="${v.id}"><b>${E(v.first)} ${E(v.last)}</b><span class="pill ${c}">${t}</span><span class="meta">${E([v.role, v.work].filter(Boolean).join(', ') || 'ללא פרטי עבודה')} · חבר/ה מ-${heDate(v.since)} · בתוקף עד ${heDate(v.until)}</span></button>`; }).join('') : `<p class="empty">${D.vols.length ? 'אין מתנדבים שמתאימים לסינון.' : 'עוד אין כרטיסי מתנדבים. כרטיס נפתח כשמאשרים בקשה, ואפשר גם להוסיף ידנית או לייבא מ-Excel.'}</p>`}</div>`;
   $('view').querySelectorAll('[data-f]').forEach((b) => (b.onclick = () => { vfilter = b.dataset.f; drawVols(); }));
   $('view').querySelectorAll('[data-vol]').forEach((b) => (b.onclick = () => showVol(b.dataset.vol)));
   $('q').oninput = (e) => { q = e.target.value; const at = e.target.selectionStart; drawVols(); $('q').focus(); $('q').setSelectionRange(at, at); };
-  $('addV').onclick = () => editVol(null); $('impV').onclick = importer;
+  $('addV').onclick = () => editVol(null); $('impV').onclick = importer; $('actV').onclick = activeList;
   $('expV').onclick = () => { const rows = [['שם פרטי', 'שם משפחה', 'דוא"ל', 'טלפון', 'מקום עבודה', 'תפקיד', 'חבר/ה מתאריך', 'בתוקף עד', 'סטטוס', 'השקעת זמן', 'הסמכת ISTQB', 'פעילויות רצויות ב-ITCB'], ...D.vols.map((v) => [v.first, v.last, v.email, v.phone, v.work, v.role, v.since, v.until, vst(v)[1], v.hours, v.cert, v.wantItcb.join('; ')])]; const u = URL.createObjectURL(new Blob(['\ufeff' + rows.map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n')], { type: 'text/csv' })); Object.assign(document.createElement('a'), { href: u, download: 'מתנדבי AB.csv' }).click(); URL.revokeObjectURL(u); };
 }
 const setVol = (v) => { const i = D.vols.findIndex((x) => x.id === v.id); i < 0 ? D.vols.push(v) : (D.vols[i] = v); draw(); };
@@ -155,6 +155,16 @@ ${v ? '' : '<p class="note" style="margin-top:8px">בלי תאריך תוקף, �
   $('vx').onclick = () => (v ? showVol(v.id) : dlg.close());
   $('vf').onsubmit = async (e) => { e.preventDefault(); const b = Object.fromEntries(['first', 'last', 'email', 'phone', 'work', 'role', 'since', 'until', 'hours', 'cert', 'recommender', 'notes'].map((k) => [k, $('v_' + k).value.trim()])); b.inactive = $('v_inactive').checked; b.wantItcb = $('v_want').value.split('\n').map((x) => x.trim()).filter(Boolean); if (v) b.wantIstqb = v.wantIstqb;
     try { const r = v ? await api('admin/vols/' + v.id, 'PUT', b) : await api('admin/vols', 'POST', b); setVol(r.vol); showVol(r.vol.id); toast(v ? 'הפרטים נשמרו' : 'הכרטיס נוסף'); } catch (x) { $('vf').querySelector('.bad').textContent = x.message; } };
+}
+
+function activeList() {
+  open(`<h2 id="dt">עדכון רשימת הפעילים</h2><p class="sub">מייל או שם מלא בכל שורה. מי שברשימה יסומן פעיל, וכל שאר הכרטיסים יסומנו "לא פעיל". הכרטיסים וההיסטוריה נשמרים, ואפשר להחזיר כל אחד לפעיל מהכרטיס שלו.</p>
+<label style="margin-top:14px">החברים הפעילים<textarea id="al" rows="10" dir="auto">${E(D.vols.filter((v) => !v.inactive).map((v) => v.email || v.first + ' ' + v.last).join('\n'))}</textarea></label><p class="note">כרגע מופיעים כאן כל מי שלא מסומן "לא פעיל". מוחקים את מי שכבר לא פעיל.</p><p class="bad" role="alert"></p><div id="ap"></div><div class="acts" style="margin-top:16px"><button class="go" id="ag">בדיקה</button><button data-x>ביטול</button></div>`);
+  const list = () => $('al').value.split('\n').map((x) => x.trim()).filter(Boolean); let checked = '';
+  $('al').oninput = () => { checked = ''; $('ag').textContent = 'בדיקה'; $('ap').innerHTML = ''; };
+  $('ag').onclick = () => busy($('ag'), async () => { dlg.querySelector('.bad').textContent = ''; const active = list();
+    if (checked !== active.join('|')) { const r = await api('admin/active', 'POST', { active, dry: true }); checked = active.join('|'); $('ap').innerHTML = `<p style="margin-top:10px"><b>${r.active} יישארו פעילים, ${r.off} יסומנו "לא פעיל".</b></p>${r.missing.length ? `<p class="warnbox" style="margin-top:8px">לא נמצא כרטיס עבור: ${r.missing.map(E).join(', ')}</p>` : ''}`; $('ag').textContent = 'אישור ועדכון'; return; }
+    const r = await api('admin/active', 'POST', { active }); await load(); dlg.close(); toast(`עודכן: ${r.active} פעילים, ${r.off} לא פעילים`); });
 }
 
 // ---------- import of existing members ----------

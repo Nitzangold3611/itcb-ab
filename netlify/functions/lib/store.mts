@@ -4,7 +4,7 @@
 import { getStore } from "@netlify/blobs";
 
 export type AppStatus = "new" | "review" | "missing" | "approved" | "rejected" | "cancelled";
-export interface FileRef { id: string; name: string; type: string; size: number; label: string }
+export interface FileRef { id: string; name: string; type: string; size: number; label: string; url?: string } // url: a file that still sits in Google Drive (imported history)
 export interface LogLine { t: number; who: string; a: string; note?: string }
 /** What the candidate filled in. */
 export interface Fields {
@@ -14,7 +14,7 @@ export interface Fields {
   heard: string[]; heardOther: string; recommender: string; hours: string;
   wantItcb: string[]; wantItcbOther: string; wantIstqb: string[]; wantIstqbOther: string; commit: boolean;
 }
-export interface App { id: string; kind: "new" | "renew"; st: AppStatus; created: number; f: Fields; files: FileRef[]; log: LogLine[]; volId?: string }
+export interface App { id: string; kind: "new" | "renew"; st: AppStatus; created: number; f: Fields; files: FileRef[]; log: LogLine[]; volId?: string; src?: string } // src: the row it was imported from, so a second import adds nothing twice
 export type EventType = "joined" | "applied" | "renewed" | "volunteered" | "doc" | "updated" | "note" | "status";
 export interface Ev { id: string; d: string; type: EventType; title: string; note?: string; hours?: number; who: string; at: number }
 export interface Doc extends FileRef { cat: string; note: string; t: number; who: string }

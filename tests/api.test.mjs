@@ -108,3 +108,15 @@ test("settings: lists can be edited and reach the form; a second manager can be 
   assert.equal((await call("DELETE", "admin/users/" + ENV.ADMIN_EMAIL, null, admin)).s, 409);
 });
 test("requests from another site are refused", async () => { assert.equal((await call("POST", "apply", NEW(), null, { origin: "https://evil.example" })).s, 403); });
+test("Google Forms history: one card per person with a line per year, merged by email or name, and a second import adds nothing", async () => {
+  const R = (o) => ({ t: o.d + " 10:00", first: "רון", last: "שדה", work: "חברה", role: "QA", email: "ron@example.com", phone: "0500000000", kind: "renew", joinYear: "2015", prevItcb: ["שיווק"], wantItcb: ["אקרדיטציה"], commit: true, ...o });
+  const rows = [R({ d: "2022-06-01" }), R({ d: "2025-03-05", email: "ron", joinYear: "לא זוכר, נראה לי 2014", first: "רון ", wantItcb: ["יצירת בחינות"] }),
+    R({ d: "2023-05-31", first: "טל", last: "נוי", email: "tal@example.com", kind: "new", joinYear: "", hours: "שלוש שעות בשבוע", recommender: "ניצן", cv: "https://drive.google.com/open?id=abc", manifest: "javascript:alert(1)" }), R({ d: "", first: "בלי", last: "תאריך" })];
+  const r = await call("POST", "admin/import-forms", { rows, rule: "old" }, admin); assert.equal(r.s, 200); assert.equal(r.d.added, 3); assert.equal(r.d.cards, 2); assert.equal(r.d.skipped.length, 1);
+  const d = await all(), ron = d.vols.find((v) => v.last === "שדה"), tal = d.vols.find((v) => v.last === "נוי");
+  assert.equal(ron.since, "2014-01-01"); assert.equal(ron.until, "2026-12-31"); assert.equal(ron.email, "ron@example.com"); assert.deepEqual(ron.wantItcb, ["יצירת בחינות"]); assert.deepEqual(ron.events.filter((e) => e.type === "renewed").map((e) => e.d), ["2022-06-01", "2025-03-05"]);
+  assert.equal(tal.since, "2023-05-31"); assert.equal(tal.until, "2024-12-31"); assert.equal(tal.docs.length, 1); assert.equal(tal.docs[0].url, "https://drive.google.com/open?id=abc"); assert.equal(tal.hours, "שלוש שעות בשבוע");
+  const apps = d.apps.filter((a) => a.volId === ron.id); assert.equal(apps.length, 2); assert.ok(apps.every((a) => a.st === "approved"));
+  const again = await call("POST", "admin/import-forms", { rows, rule: "old" }, admin); assert.equal(again.d.added, 0); assert.equal((await all()).vols.filter((v) => v.last === "שדה").length, 1);
+  const y = await call("POST", "admin/import-forms", { rows: [R({ d: "2026-02-10", first: "גל", last: "אור", email: "gal@example.com", kind: "new" })], rule: "year" }, admin); assert.equal((await all()).vols.find((v) => v.last === "אור").until, "2027-02-10"); assert.equal(y.d.cards, 1);
+});

@@ -35,7 +35,7 @@ async function saveFile(f: { name: string; type: string; bytes: Uint8Array }, la
 const ev = (type: EventType, title: string, who: string, d = today(), extra: Partial<Ev> = {}): Ev => ({ id: randomUUID(), d, type, title, who, at: Date.now(), ...extra });
 async function filesOf(refs: FileRef[]) {
   const out: { name: string; bytes: Uint8Array }[] = [];
-  for (const x of refs) { const bytes = await getBytes("file/" + x.id); if (bytes) out.push({ name: x.name, bytes }); }
+  for (const x of refs) { const bytes = x.url ? null : await getBytes("file/" + x.id); if (bytes) out.push({ name: x.name, bytes }); }
   return out;
 }
 const logoUrl = (origin: string) => origin + "/assets/itcb-logo.png";
@@ -86,7 +86,7 @@ async function route(req: Request, context: Context): Promise<Response> {
     if (m !== "DELETE") {
       if (!(req.headers.get("content-type") || "").includes("application/json")) return err("פורמט לא נתמך", 415);
       const t = await req.text(), big = p[0] === "apply" || (p[0] === "admin" && p[3] === "docs");
-      if (t.length > (big ? 5_800_000 : p[1] === "import" ? 400_000 : 60_000)) return err(big ? "הקובץ גדול מדי. הגודל המרבי הוא 4MB" : "הטקסט ארוך מדי", 413);
+      if (t.length > (big ? 5_800_000 : String(p[1]).startsWith("import") ? 900_000 : 60_000)) return err(big ? "הקובץ גדול מדי. הגודל המרבי הוא 4MB" : "הטקסט ארוך מדי", 413);
       try { b = JSON.parse(t); } catch { return err("פורמט לא תקין"); }
       if (!b || typeof b !== "object") return err("פורמט לא תקין");
     }
@@ -237,6 +237,52 @@ async function route(req: Request, context: Context): Promise<Response> {
       if (o.email) have.add(o.email); await put("vol/" + v.id, v); out.added++;
     }
     return json(out);
+  }
+  // History from the old Google Forms sheet: every answer becomes an approved request, and each person gets one card with a line per year.
+  if (is("POST", "admin", "import-forms")) {
+    if (!Array.isArray(b.rows) || !b.rows.length || b.rows.length > 500) return err("הקובץ ריק או גדול מדי (עד 500 תשובות)");
+    const twoYears = b.rule !== "year", now = today(), list_ = (v: unknown) => (Array.isArray(v) ? v.map((x) => txt(x, 200)).filter(Boolean).slice(0, 40) : []);
+    const drive = (v: unknown) => { const u = txt(v, 300); return /^https:\/\/(drive|docs)\.google\.com\//.test(u) ? u : ""; };
+    const apps = await list<App>("app/"), vols = await list<Vol>("vol/"), done = new Set(apps.map((a) => a.src).filter(Boolean));
+    const nameKey = (f: string, l: string) => (f + " " + l).replace(/\s+/g, " ").trim().toLowerCase();
+    const out = { added: 0, cards: 0, updated: 0, skipped: [] as string[] }, touched = new Map<string, Vol>(), fresh = new Set<string>();
+    const rows = b.rows.map((r: any, i: number) => ({ r: r ?? {}, i })).filter((x: any) => isDate(x.r.d)).sort((x: any, y: any) => x.r.d.localeCompare(y.r.d));
+    out.skipped.push(...b.rows.map((r: any, i: number) => (isDate(r?.d) ? "" : `שורה ${i + 2}: אין תאריך הגשה`)).filter(Boolean));
+    for (const { r, i } of rows) {
+      const first = txt(r.first, 40), last = txt(r.last, 40), src = `forms:${txt(r.t, 40) || r.d}:${nameKey(first, last)}`;
+      if (!first || !last) { out.skipped.push(`שורה ${i + 2}: חסר שם`); continue; }
+      if (done.has(src)) { out.skipped.push(`שורה ${i + 2}: ${first} ${last} (${heDate(r.d)}) כבר יובאה`); continue; }
+      const email = txt(r.email, 200).toLowerCase().split(/[\s,;/]+/).find((e) => EMAIL.test(e)) ?? "";
+      const kind = r.kind === "renew" ? "renew" : "new", stated = Number(String(r.joinYear ?? "").match(/\b(20[0-2]\d)\b/)?.[1]) || 0;
+      const files: FileRef[] = [[drive(r.cv), "קורות חיים"], [drive(r.manifest), "מניפסט"]].filter(([u]) => u).map(([u, label]) => ({ id: randomUUID(), name: `${label} (Google Drive)`, type: "link", size: 0, label, url: u }));
+      const f: App["f"] = { first, last, work: txt(r.work, 80), role: txt(r.role, 80), email, phone: txt(r.phone, 20), joinYear: stated || +r.d.slice(0, 4),
+        prevItcb: list_(r.prevItcb), prevItcbOther: txt(r.prevItcbOther, 600), prevIstqb: list_(r.prevIstqb), prevIstqbOther: "", contribute: txt(r.contribute, 2000),
+        m1: "", m2: "", m3: "", m4: "", m5: "", cert: "", certWhich: "", heard: list_(r.heard), heardOther: txt(r.heardOther, 300), recommender: txt(r.recommender, 80), hours: txt(r.hours, 40),
+        wantItcb: list_(r.wantItcb), wantItcbOther: txt(r.wantItcbOther, 600), wantIstqb: list_(r.wantIstqb), wantIstqbOther: txt(r.wantIstqbOther, 600), commit: !!r.commit };
+      let v = vols.find((x) => (email && x.email === email) || nameKey(x.first, x.last) === nameKey(first, last)) ?? null;
+      const until = twoYears ? `${+r.d.slice(0, 4) + 1}-12-31` : plusYear(r.d), isNew = !v;
+      if (!v) {
+        const since = kind === "new" || !stated ? r.d : `${stated}-01-01`;
+        v = { id: randomUUID(), first, last, email, phone: f.phone, work: f.work, role: f.role, since, until, inactive: false, hours: f.hours, recommender: f.recommender, wantItcb: [], wantIstqb: [], cert: "", manifest: [], notes: "", events: [], docs: [], created: Date.now() };
+        v.events.push(ev("joined", kind === "new" ? "הצטרף/ה ל-AB" : "חבר/ה ב-AB משנת " + since.slice(0, 4), "ייבוא", since, { note: kind === "new" ? "לפי טופס המועמדות הראשונה" : stated ? "לפי שנת ההצטרפות שנכתבה בטופס. אפשר לעדכן את התאריך המדויק" : "שנת ההצטרפות לא נכתבה בטופס. נרשם תאריך הטופס הראשון" }));
+        vols.push(v); out.cards++; fresh.add(v.id);
+      } else {
+        if (stated && kind === "renew" && `${stated}-01-01` < v.since && !v.events.some((e) => e.type === "joined" && e.note === "לפי טופס המועמדות הראשונה")) { v.since = `${stated}-01-01`; const j = v.events.find((e) => e.type === "joined"); if (j) { j.d = v.since; j.title = "חבר/ה ב-AB משנת " + stated; } }
+        Object.assign(v, { first, last, phone: f.phone || v.phone, work: f.work || v.work, role: f.role || v.role, email: email || v.email });
+        if (until > v.until) v.until = until;
+        if (!fresh.has(v.id) && !touched.has(v.id)) out.updated++;
+      }
+      v.events.push(ev("applied", `הוגש טופס (${KIND[kind]})`, `${first} ${last}`, r.d, { note: "יובא מ-Google Forms" }));
+      if (!isNew || kind === "renew") v.events.push(ev("renewed", "חידוש חברות", "ייבוא", r.d, { note: "בתוקף עד " + heDate(until) }));
+      v.wantItcb = [...f.wantItcb, ...(f.wantItcbOther ? [f.wantItcbOther] : [])]; if (f.wantIstqb.length || f.wantIstqbOther) v.wantIstqb = [...f.wantIstqb, ...(f.wantIstqbOther ? [f.wantIstqbOther] : [])];
+      if (f.hours) v.hours = f.hours; if (f.recommender) v.recommender = f.recommender;
+      for (const x of files) v.docs.push({ ...x, cat: x.label, note: "מהטופס של " + r.d.slice(0, 4), t: Date.parse(r.d + "T12:00:00Z"), who: `${first} ${last}` });
+      const created = Date.parse(r.d + "T12:00:00Z");
+      const a: App = { id: randomUUID(), kind, st: "approved", created, f, files, log: [{ t: created, who: `${first} ${last}`, a: "הבקשה הוגשה ב-Google Forms" }, { t: Date.now(), who: me.name, a: "יובאה כבקשה מאושרת" }], volId: v.id, src };
+      await put("app/" + a.id, a); done.add(src); touched.set(v.id, v); out.added++;
+    }
+    for (const v of touched.values()) await put("vol/" + v.id, v);
+    return json({ ...out, expired: [...touched.values()].filter((v) => v.until < now).length });
   }
   if (p[1] === "vols" && p[2]) {
     const v = await get<Vol>("vol/" + p[2]);

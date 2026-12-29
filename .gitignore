@@ -1,0 +1,7 @@
+.netlify
+node_modules
+.env
+.DS_Store
+tests/.build
+tests/.shots
+__pycache__

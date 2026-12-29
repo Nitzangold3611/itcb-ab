@@ -1,0 +1,206 @@
+// Management area: requests, volunteer cards, settings, managers.
+import { $, E, api, toast, fileOf, heDate, heTime } from './shared.js';
+
+const app = $('app'), dlg = $('dlg');
+const ST = { new: 'חדשה', review: 'בבדיקה', missing: 'חסרים פרטים', approved: 'אושרה', rejected: 'נדחתה', cancelled: 'בוטלה' }, KIND = { new: 'מועמדות ראשונה', renew: 'חידוש חברות' };
+const EV = { joined: 'הצטרפות', applied: 'טופס', renewed: 'חידוש', volunteered: 'התנדבות', doc: 'מסמך', updated: 'עדכון', note: 'הערה', status: 'סטטוס' };
+const MANIFEST = ['רקע על המועמד/ת', '"אני מאמין" – עמדות על מקצוע הבדיקות בארץ ובעולם', 'דברים שהיית מעוניינ/ת לשפר ביחס למקצוע ו/או ITCB', 'מדוע אהיה המועמד/ת המתאימ/ה לתפקיד?', 'מה הן תוכניותיי בארגון במידה ואתקבל?'];
+let me, D = { apps: [], vols: [], config: {}, mail: false, today: '' }, tab = 'apps', filter = 'open', vfilter = 'all', q = '';
+
+const plus = (d, days) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + days); return x.toISOString().slice(0, 10); };
+/** Membership state of a card, from its dates. */
+const vst = (v) => (v.inactive ? ['off', 'לא פעיל'] : v.until < D.today ? ['expired', 'פג תוקף'] : v.until <= plus(D.today, 30) ? ['soon', 'לחידוש בקרוב'] : ['active', 'פעיל']);
+const many = (a, o) => [...(a || []), ...(o ? ['אחר: ' + o] : [])].join('\n') || '—';
+const dl = (rows) => `<dl>${rows.filter(Boolean).map(([a, b]) => `<dt>${E(a)}</dt><dd><bdi>${E(b || '—')}</bdi></dd>`).join('')}</dl>`;
+const fileLink = (f) => `<a href="/api/admin/file/${E(f.id)}" download>${E(f.name)}</a> <span class="note">(${Math.max(1, Math.round(f.size / 1024))}KB)</span>`;
+const say = (e) => toast(e.message);
+/** Two clicks for anything that cannot be undone. */
+function armed(b) { if (b.classList.contains('arm')) return true; const t = b.textContent; b.classList.add('arm'); b.textContent = 'ללחוץ שוב לאישור'; setTimeout(() => { b.classList.remove('arm'); b.textContent = t; }, 4000); return false; }
+async function busy(b, fn) { b.disabled = true; try { await fn(); } catch (e) { if (e.status === 401) return boot(); (dlg.open ? dlg.querySelector('.bad') : null) ? (dlg.querySelector('.bad').textContent = e.message) : say(e); } finally { b.disabled = false; } }
+
+// ---------- sign in ----------
+async function boot() {
+  try { me = (await api('me')).user; } catch { me = null; }
+  if (!me) return login();
+  if (me.mustChange) return password(true);
+  $('who').innerHTML = `<span>${E(me.name)}</span><button class="sm" id="pw">שינוי סיסמה</button><button class="sm" id="out">יציאה</button>`;
+  $('pw').onclick = () => password(false); $('out').onclick = async () => { await api('logout', 'POST', {}); me = null; $('who').innerHTML = ''; login(); };
+  await load();
+}
+function login() {
+  app.innerHTML = `<div class="card login"><h1>כניסת מנהלים</h1><form id="lf"><label>אימייל<input id="le" type="email" dir="ltr" required autocomplete="username"></label><label>סיסמה<input id="lp" type="password" dir="ltr" required autocomplete="current-password"></label><p class="bad" role="alert"></p><button class="go">כניסה</button></form></div>`;
+  $('lf').onsubmit = async (e) => { e.preventDefault(); try { await api('login', 'POST', { email: $('le').value, password: $('lp').value }); boot(); } catch (x) { app.querySelector('.bad').textContent = x.message; } };
+}
+function password(forced) {
+  const h = `<h2 id="dt">${forced ? 'בחירת סיסמה חדשה' : 'שינוי סיסמה'}</h2>${forced ? '<p class="sub">זו הכניסה הראשונה שלך. צריך לבחור סיסמה חדשה כדי להמשיך.</p>' : ''}<form id="cp" style="display:grid;gap:14px;margin-top:16px"><label>הסיסמה הנוכחית<input id="c1" type="password" dir="ltr" required autocomplete="current-password"></label><label>סיסמה חדשה (10 תווים לפחות)<input id="c2" type="password" dir="ltr" required minlength="10" autocomplete="new-password"></label><label>שוב הסיסמה החדשה<input id="c3" type="password" dir="ltr" required autocomplete="new-password"></label><p class="bad" role="alert"></p><div class="acts"><button class="go">שמירה</button>${forced ? '' : '<button type="button" data-x>ביטול</button>'}</div></form>`;
+  if (forced) app.innerHTML = `<div class="card login">${h}</div>`; else open(h);
+  $('cp').onsubmit = async (e) => { e.preventDefault(); const bad = $('cp').querySelector('.bad'); if ($('c2').value !== $('c3').value) return (bad.textContent = 'הסיסמאות החדשות לא זהות'); try { await api('password', 'POST', { current: $('c1').value, next: $('c2').value }); dlg.close(); toast('הסיסמה עודכנה'); boot(); } catch (x) { bad.textContent = x.message; } };
+}
+const open = (html) => { dlg.innerHTML = html; if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0; };
+dlg.addEventListener('click', (e) => { if (e.target === dlg || e.target.closest('[data-x]')) dlg.close(); });
+
+async function load() { D = await api('admin/all'); draw(); }
+const TABS = [['apps', 'בקשות'], ['vols', 'מתנדבים'], ['settings', 'הגדרות'], ['users', 'מנהלים']];
+function draw() {
+  const waiting = D.apps.filter((a) => ['new', 'review', 'missing'].includes(a.st)).length, act = D.vols.filter((v) => ['active', 'soon'].includes(vst(v)[0])).length, soon = D.vols.filter((v) => ['soon', 'expired'].includes(vst(v)[0])).length;
+  app.innerHTML = `<div class="stats"><div class="stat"><b>${waiting}</b><span>בקשות בטיפול</span></div><div class="stat"><b>${act}</b><span>מתנדבים פעילים</span></div><div class="stat"><b>${soon}</b><span>ממתינים לחידוש</span></div></div>
+<div class="tabs">${TABS.map(([k, t]) => `<button data-tab="${k}" aria-pressed="${tab === k}">${t}${k === 'apps' && waiting ? ` (${waiting})` : ''}</button>`).join('')}</div><div id="view"></div>`;
+  app.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { tab = b.dataset.tab; draw(); }));
+  ({ apps: drawApps, vols: drawVols, settings: drawSettings, users: drawUsers })[tab]();
+}
+
+// ---------- requests ----------
+const AF = [['open', 'בטיפול', (a) => ['new', 'review', 'missing'].includes(a.st)], ['approved', 'אושרו', (a) => a.st === 'approved'], ['closed', 'נדחו / בוטלו', (a) => ['rejected', 'cancelled'].includes(a.st)], ['all', 'הכול', () => true]];
+function drawApps() {
+  const f = AF.find((x) => x[0] === filter), list = D.apps.filter(f[2]).sort((a, b) => b.created - a.created);
+  $('view').innerHTML = `<div class="head"><div class="chips">${AF.map(([k, t, fn]) => `<button data-f="${k}" aria-pressed="${filter === k}">${t} (${D.apps.filter(fn).length})</button>`).join('')}</div><div class="acts"><a class="btn sm" href="/" target="_blank">פתיחת הטופס</a><button class="sm" id="copyForm">העתקת קישור לטופס</button></div></div>
+<div class="card">${list.length ? list.map((a) => `<button class="item" data-app="${a.id}"><b>${E(a.f.first)} ${E(a.f.last)}</b><span class="pill ${a.st}">${ST[a.st]}</span><span class="meta">${KIND[a.kind]} · ${E(a.f.work)} · הוגשה ${heTime(a.created)}</span></button>`).join('') : '<p class="empty">אין בקשות ברשימה הזו.</p>'}</div>`;
+  $('view').querySelectorAll('[data-f]').forEach((b) => (b.onclick = () => { filter = b.dataset.f; drawApps(); }));
+  $('view').querySelectorAll('[data-app]').forEach((b) => (b.onclick = () => showApp(b.dataset.app)));
+  $('copyForm').onclick = () => navigator.clipboard.writeText(location.origin + '/').then(() => toast('הקישור לטופס הועתק'), () => toast(location.origin + '/'));
+}
+function showApp(id) {
+  const a = D.apps.find((x) => x.id === id), f = a.f, isNew = a.kind === 'new', done = a.st === 'approved', vol = a.volId && D.vols.find((v) => v.id === a.volId);
+  const next = Object.keys(ST).filter((s) => s !== 'new' && s !== a.st);
+  open(`<div class="head"><div><h2 id="dt">${E(f.first)} ${E(f.last)}</h2><p class="note">${KIND[a.kind]} · הוגשה ${heTime(a.created)}</p></div><span class="pill ${a.st}">${ST[a.st]}</span></div>
+${!D.mail ? '<p class="warnbox">שליחת מיילים עוד לא מחוברת, לכן מיילים לא יישלחו מהמערכת.</p>' : ''}
+<div class="acts"><a class="btn sm" href="/api/admin/apps/${a.id}/export">ייצוא (ZIP עם הקבצים)</a><a class="btn sm" href="/api/admin/apps/${a.id}/print" target="_blank">הדפסה / שמירה כ-PDF</a><button class="sm" data-do="mail">שליחה במייל</button>${vol ? `<button class="sm go" data-do="card">לכרטיס המתנדב</button>` : ''}</div>
+<div id="mailBox" hidden class="inline" style="grid-template-columns:minmax(0,1fr)"><label>למי לשלוח? (כתובות מופרדות בפסיק)<input id="mTo" dir="ltr" placeholder="name@itcb.org.il, name2@itcb.org.il"></label><label>הערה אישית (לא חובה)<textarea id="mNote" rows="2"></textarea></label><p class="note">יישלחו כל פרטי הבקשה${a.files.length ? ' והקבצים המצורפים: ' + a.files.map((x) => E(x.name)).join(', ') : ''}.</p><div class="acts"><button class="go sm" data-do="send">שליחה</button></div></div>
+<p class="bad" role="alert"></p>
+${done ? '' : `<div class="blk"><h3>שינוי סטטוס</h3><div class="inline"><label>סטטוס חדש<select id="st">${next.map((s) => `<option value="${s}">${ST[s]}${s === 'approved' ? (a.volId || D.vols.some((v) => v.email === f.email) ? ' (מעדכן את הכרטיס הקיים)' : ' (פותח כרטיס מתנדב)') : ''}</option>`).join('')}</select></label><label style="grid-column:span 2">הערה<input id="stNote" maxlength="2000"></label><label class="tick" id="nfBox"><input type="checkbox" id="nf" ${D.mail ? 'checked' : 'disabled'}><span>לשלוח מייל למועמד/ת</span></label><button class="go" data-do="status">עדכון</button></div></div>`}
+<div class="blk"><h3>פרטים</h3>${dl([['מקום עבודה נוכחי', f.work], ['תפקיד', f.role], ['דוא"ל', f.email], ['טלפון נייד', f.phone], ['שנת הצטרפות ל-AB', f.joinYear], isNew && ['ממליץ', f.recommender], isNew && ['השקעת זמן שבועית', f.hours], isNew && ['מהיכן שמע/ה על ITCB', many(f.heard, f.heardOther)]])}</div>
+${isNew ? `<div class="blk"><h3>מניפסט</h3>${dl([...MANIFEST.map((m, i) => [`${i + 1}. ${m}`, f['m' + (i + 1)]]), ['6. תעודת הסמכה של ISTQB', f.cert === 'yes' ? 'כן: ' + f.certWhich : 'לא']])}</div>` : ''}
+<div class="blk"><h3>פעילויות</h3>${dl([!isNew && ['קודמות ב-ITCB', many(f.prevItcb, f.prevItcbOther)], !isNew && ['קודמות ב-ISTQB', many(f.prevIstqb, f.prevIstqbOther)], ['רצויות ב-ITCB', many(f.wantItcb, f.wantItcbOther)], isNew && ['רצויות ב-ISTQB', many(f.wantIstqb, f.wantIstqbOther)], !isNew && ['היכן לתרום', f.contribute], ['התחייבות', f.commit ? 'מאשר/ת' : 'לא אושר']])}</div>
+<div class="blk"><h3>קבצים מצורפים</h3>${a.files.length ? a.files.map((x) => `<div class="doc"><div><b>${E(x.label)}</b><br>${fileLink(x)}</div></div>`).join('') : '<p class="note">לא צורפו קבצים.</p>'}</div>
+<div class="blk"><h3>היסטוריית הבקשה</h3><ul class="tl">${[...a.log].reverse().map((l) => `<li><time>${heTime(l.t)} · ${E(l.who)}</time><b>${E(l.a)}</b>${l.note ? `<small>${E(l.note)}</small>` : ''}</li>`).join('')}</ul>
+<div class="inline"><label style="grid-column:span 2">הערה פנימית<input id="note" maxlength="2000"></label><button data-do="note">הוספת הערה</button></div></div>
+<div class="acts" style="margin-top:22px"><button data-x>סגירה</button>${['rejected', 'cancelled'].includes(a.st) ? '<button class="danger" data-do="del">מחיקת הבקשה</button>' : ''}</div>`);
+  const put = (r) => { Object.assign(a, r.app); if (r.vol) { const i = D.vols.findIndex((v) => v.id === r.vol.id); i < 0 ? D.vols.push(r.vol) : (D.vols[i] = r.vol); } draw(); showApp(id); };
+  const st = $('st'), fit = () => { if (st) $('nfBox').hidden = !['approved', 'rejected', 'missing'].includes(st.value); }; if (st) { st.onchange = fit; fit(); }
+  dlg.querySelectorAll('[data-do]').forEach((b) => (b.onclick = () => busy(b, async () => {
+    const k = b.dataset.do;
+    if (k === 'mail') { $('mailBox').hidden = !$('mailBox').hidden; if (!$('mailBox').hidden) $('mTo').focus(); }
+    if (k === 'card') showVol(a.volId);
+    if (k === 'send') { const r = await api(`admin/apps/${id}/send`, 'POST', { to: $('mTo').value.split(/[,;\s]+/).filter(Boolean), note: $('mNote').value }); put(r); toast('הבקשה נשלחה במייל'); }
+    if (k === 'status') { const s = st.value, r = await api(`admin/apps/${id}/status`, 'POST', { st: s, note: $('stNote').value, notify: !$('nfBox').hidden && $('nf').checked }); put(r); toast(r.warn || (s === 'approved' ? 'הבקשה אושרה והכרטיס עודכן' : 'הסטטוס עודכן')); }
+    if (k === 'note') { put(await api(`admin/apps/${id}/note`, 'POST', { note: $('note').value })); }
+    if (k === 'del' && armed(b)) { await api('admin/apps/' + id, 'DELETE'); D.apps = D.apps.filter((x) => x.id !== id); dlg.close(); draw(); toast('הבקשה נמחקה'); }
+  })));
+}
+
+// ---------- volunteers ----------
+const VF = [['all', 'כולם', () => true], ['active', 'פעילים', (v) => vst(v)[0] === 'active'], ['soon', 'לחידוש בקרוב', (v) => vst(v)[0] === 'soon'], ['expired', 'פג תוקף', (v) => vst(v)[0] === 'expired'], ['off', 'לא פעילים', (v) => vst(v)[0] === 'off']];
+function drawVols() {
+  const f = VF.find((x) => x[0] === vfilter), s = q.trim().toLowerCase();
+  const list = D.vols.filter(f[2]).filter((v) => !s || `${v.first} ${v.last} ${v.email} ${v.work} ${v.phone}`.toLowerCase().includes(s)).sort((a, b) => (a.first + a.last).localeCompare(b.first + b.last, 'he'));
+  $('view').innerHTML = `<div class="head"><div class="chips">${VF.map(([k, t, fn]) => `<button data-f="${k}" aria-pressed="${vfilter === k}">${t} (${D.vols.filter(fn).length})</button>`).join('')}</div><div class="acts"><button class="go sm" id="addV">הוספת מתנדב</button><button class="sm" id="impV">ייבוא מ-Excel</button><button class="sm" id="expV">ייצוא ל-CSV</button></div></div>
+<label class="note" style="display:block;margin-bottom:12px">חיפוש<input id="q" type="search" value="${E(q)}" placeholder="שם, מייל, מקום עבודה"></label>
+<div class="card" id="vl">${list.length ? list.map((v) => { const [c, t] = vst(v); return `<button class="item" data-vol="${v.id}"><b>${E(v.first)} ${E(v.last)}</b><span class="pill ${c}">${t}</span><span class="meta">${E([v.role, v.work].filter(Boolean).join(', ') || 'ללא פרטי עבודה')} · חבר/ה מ-${heDate(v.since)} · בתוקף עד ${heDate(v.until)}</span></button>`; }).join('') : `<p class="empty">${D.vols.length ? 'אין מתנדבים שמתאימים לסינון.' : 'עוד אין כרטיסי מתנדבים. כרטיס נפתח כשמאשרים בקשה, ואפשר גם להוסיף ידנית או לייבא מ-Excel.'}</p>`}</div>`;
+  $('view').querySelectorAll('[data-f]').forEach((b) => (b.onclick = () => { vfilter = b.dataset.f; drawVols(); }));
+  $('view').querySelectorAll('[data-vol]').forEach((b) => (b.onclick = () => showVol(b.dataset.vol)));
+  $('q').oninput = (e) => { q = e.target.value; const at = e.target.selectionStart; drawVols(); $('q').focus(); $('q').setSelectionRange(at, at); };
+  $('addV').onclick = () => editVol(null); $('impV').onclick = importer;
+  $('expV').onclick = () => { const rows = [['שם פרטי', 'שם משפחה', 'דוא"ל', 'טלפון', 'מקום עבודה', 'תפקיד', 'חבר/ה מתאריך', 'בתוקף עד', 'סטטוס', 'השקעת זמן', 'הסמכת ISTQB', 'פעילויות רצויות ב-ITCB'], ...D.vols.map((v) => [v.first, v.last, v.email, v.phone, v.work, v.role, v.since, v.until, vst(v)[1], v.hours, v.cert, v.wantItcb.join('; ')])]; const u = URL.createObjectURL(new Blob(['\ufeff' + rows.map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n')], { type: 'text/csv' })); Object.assign(document.createElement('a'), { href: u, download: 'מתנדבי AB.csv' }).click(); URL.revokeObjectURL(u); };
+}
+const setVol = (v) => { const i = D.vols.findIndex((x) => x.id === v.id); i < 0 ? D.vols.push(v) : (D.vols[i] = v); draw(); };
+function showVol(id) {
+  const v = D.vols.find((x) => x.id === id), [c, t] = vst(v), u = 'admin/vols/' + id;
+  const evs = [...v.events].sort((a, b) => b.d.localeCompare(a.d) || b.at - a.at), hrs = v.events.reduce((s, e) => s + (e.hours || 0), 0), acts = v.events.filter((e) => e.type === 'volunteered').length, renews = v.events.filter((e) => e.type === 'renewed').length;
+  const apps = D.apps.filter((a) => a.volId === id);
+  open(`<div class="head"><div><h2 id="dt">${E(v.first)} ${E(v.last)}</h2><p class="note">${E([v.role, v.work].filter(Boolean).join(', '))}</p></div><span class="pill ${c}">${t}</span></div>
+<div class="stats"><div class="stat"><b>${heDate(v.since)}</b><span>חבר/ה בארגון מתאריך</span></div><div class="stat"><b>${heDate(v.until)}</b><span>החברות בתוקף עד</span></div><div class="stat"><b>${renews}</b><span>חידושי חברות</span></div><div class="stat"><b>${acts}</b><span>התנדבויות${hrs ? ` · ${hrs} שעות` : ''}</span></div></div>
+<div class="acts"><button class="sm go" data-do="edit">עריכת פרטים</button><button class="sm" data-do="renewBox">חידוש חברות</button><button class="sm" data-do="link">העתקת קישור חידוש אישי</button><button class="sm" data-do="invite" ${D.mail && v.email ? '' : 'disabled'}>שליחת בקשת חידוש במייל</button></div>
+<div id="renewBox" hidden class="inline"><label>תאריך החידוש<input id="rd" type="date" value="${D.today}"></label><label style="grid-column:span 2">הערה<input id="rn" maxlength="600"></label><button class="go" data-do="renew">חידוש לשנה</button><p class="note" style="grid-column:1/-1">החברות תוארך בשנה מתום התוקף הנוכחי. אם התוקף כבר פג, בשנה מתאריך החידוש.</p></div>
+<p class="bad" role="alert"></p>
+<div class="blk"><h3>פרטים</h3>${dl([['דוא"ל', v.email], ['טלפון נייד', v.phone], ['השקעת זמן שבועית', v.hours], ['ממליץ', v.recommender], ['הסמכת ISTQB', v.cert], ['פעילויות רצויות ב-ITCB', v.wantItcb.join('\n')], ['פעילויות רצויות ב-ISTQB', v.wantIstqb.join('\n')], ['הערות', v.notes]])}</div>
+${v.manifest.length ? `<details class="blk"><summary><b>מניפסט</b></summary>${dl(MANIFEST.map((m, i) => [`${i + 1}. ${m}`, v.manifest[i]]))}</details>` : ''}
+<div class="blk"><h3>מסמכים (${v.docs.length})</h3>${v.docs.length ? v.docs.map((d) => `<div class="doc"><div><b>${E(d.cat)}</b> ${d.note ? `<span class="note">· ${E(d.note)}</span>` : ''}<br>${fileLink(d)}<br><span class="note">הועלה ${heTime(d.t)} · ${E(d.who)}</span></div><button class="sm danger" data-doc="${d.id}">מחיקה</button></div>`).join('') : '<p class="note">עוד אין מסמכים בכרטיס.</p>'}
+<div class="inline"><label>קובץ (עד 4MB)<input id="df" type="file" accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,.xlsx,.txt"></label><label>סוג<select id="dc">${D.config.docCats.map((x) => `<option>${E(x)}</option>`).join('')}</select></label><label>תיאור<input id="dn" maxlength="300"></label><button class="go" data-do="doc">העלאת מסמך</button></div></div>
+<div class="blk"><h3>השתלשלות העניינים</h3>
+<div class="inline"><label>מה לרשום?<select id="et"><option value="volunteered">התנדבות בפעילות</option><option value="note">הערה</option></select></label><label>תאריך<input id="ed" type="date" value="${D.today}" max="${plus(D.today, 366)}"></label><label id="etBox">פעילות<input id="ett" list="actList" maxlength="160"><datalist id="actList">${D.config.wantItcb.map((x) => `<option value="${E(x)}">`).join('')}</datalist></label><label id="ehBox">שעות<input id="eh" type="number" min="0" max="500" step="0.5" inputmode="decimal"></label><label style="grid-column:1/-1">פירוט<input id="en" maxlength="600"></label><button class="go" data-do="event">הוספה</button></div>
+<ul class="tl">${evs.map((e) => `<li class="${e.type}"><time>${heDate(e.d)} · ${EV[e.type]}${e.who ? ' · ' + E(e.who) : ''}</time><b>${E(e.title)}</b>${e.hours ? ` <span class="pill">${e.hours} שעות</span>` : ''}${['volunteered', 'note'].includes(e.type) ? `<button class="x" data-ev="${e.id}">מחיקה</button>` : ''}${e.note ? `<small>${E(e.note)}</small>` : ''}</li>`).join('')}</ul></div>
+${apps.length ? `<div class="blk"><h3>טפסים שהוגשו</h3>${apps.sort((a, b) => b.created - a.created).map((a) => `<button class="item" data-app="${a.id}"><b>${KIND[a.kind]}</b><span class="pill ${a.st}">${ST[a.st]}</span><span class="meta">הוגש ${heTime(a.created)}</span></button>`).join('')}</div>` : ''}
+<div class="acts" style="margin-top:22px"><button data-x>סגירה</button><button class="danger" data-do="del">מחיקת הכרטיס וכל המסמכים</button></div>`);
+  const put = (r) => { setVol(r.vol); showVol(id); };
+  $('et').onchange = () => { const n = $('et').value === 'note'; $('ehBox').hidden = n; $('etBox').firstChild.textContent = n ? 'הערה' : 'פעילות'; };
+  dlg.querySelectorAll('[data-app]').forEach((b) => (b.onclick = () => showApp(b.dataset.app)));
+  dlg.querySelectorAll('[data-doc]').forEach((b) => (b.onclick = () => armed(b) && busy(b, async () => put(await api(`${u}/docs/${b.dataset.doc}`, 'DELETE')))));
+  dlg.querySelectorAll('[data-ev]').forEach((b) => (b.onclick = () => busy(b, async () => put(await api(`${u}/events/${b.dataset.ev}`, 'DELETE')))));
+  dlg.querySelectorAll('[data-do]').forEach((b) => (b.onclick = () => busy(b, async () => {
+    const k = b.dataset.do;
+    if (k === 'edit') editVol(v);
+    if (k === 'renewBox') $('renewBox').hidden = !$('renewBox').hidden;
+    if (k === 'renew') { put(await api(u + '/events', 'POST', { type: 'renewed', d: $('rd').value, note: $('rn').value })); toast('החברות חודשה'); }
+    if (k === 'link') { const { link } = await api(u + '/link'); navigator.clipboard.writeText(link).then(() => toast('קישור החידוש האישי הועתק'), () => prompt('קישור החידוש האישי:', link)); }
+    if (k === 'invite') { put(await api(u + '/invite', 'POST', {})); toast('בקשת החידוש נשלחה אל ' + v.email); }
+    if (k === 'doc') { const file = await fileOf($('df')); if (!file) throw new Error('צריך לבחור קובץ'); put(await api(u + '/docs', 'POST', { file, cat: $('dc').value, note: $('dn').value })); toast('המסמך הועלה'); }
+    if (k === 'event') { put(await api(u + '/events', 'POST', { type: $('et').value, d: $('ed').value, title: $('ett').value, hours: $('eh').value, note: $('en').value })); }
+    if (k === 'del' && armed(b)) { await api(u, 'DELETE'); D.vols = D.vols.filter((x) => x.id !== id); D.apps = D.apps.filter((a) => a.volId !== id); dlg.close(); draw(); toast('הכרטיס נמחק'); }
+  })));
+}
+function editVol(v) {
+  const g = (k) => E(v?.[k] ?? '');
+  open(`<h2 id="dt">${v ? 'עריכת פרטים' : 'הוספת מתנדב'}</h2><form id="vf" style="margin-top:16px"><div class="fg">
+<label>שם פרטי *<input id="v_first" required maxlength="40" value="${g('first')}"></label><label>שם משפחה *<input id="v_last" required maxlength="40" value="${g('last')}"></label>
+<label>דוא"ל<input id="v_email" type="email" dir="ltr" maxlength="120" value="${g('email')}"></label><label>טלפון נייד<input id="v_phone" dir="ltr" maxlength="20" value="${g('phone')}"></label>
+<label>מקום עבודה<input id="v_work" maxlength="80" value="${g('work')}"></label><label>תפקיד<input id="v_role" maxlength="80" value="${g('role')}"></label>
+<label>חבר/ה בארגון מתאריך *<input id="v_since" type="date" required value="${g('since')}"></label><label>החברות בתוקף עד<input id="v_until" type="date" value="${g('until')}"></label>
+<label>השקעת זמן שבועית<select id="v_hours"><option value="">לא צוין</option>${D.config.hours.map((x) => `<option ${v?.hours === x ? 'selected' : ''}>${E(x)}</option>`).join('')}</select></label><label>הסמכת ISTQB<input id="v_cert" maxlength="200" value="${g('cert')}"></label>
+<label class="w">ממליץ<input id="v_recommender" maxlength="80" value="${g('recommender')}"></label>
+<label class="w">פעילויות רצויות ב-ITCB (שורה לכל פעילות)<textarea id="v_want" rows="3">${E((v?.wantItcb || []).join('\n'))}</textarea></label>
+<label class="w">הערות<textarea id="v_notes" rows="3" maxlength="4000">${g('notes')}</textarea></label>
+<label class="tick w"><input type="checkbox" id="v_inactive" ${v?.inactive ? 'checked' : ''}><span>לא פעיל/ה (עזב/ה את הקבוצה)</span></label></div>
+${v ? '' : '<p class="note" style="margin-top:8px">בלי תאריך תוקף, החברות תהיה בתוקף שנה מתאריך ההצטרפות.</p>'}
+<p class="bad" role="alert"></p><div class="acts"><button class="go">שמירה</button><button type="button" id="vx">ביטול</button></div></form>`);
+  $('vx').onclick = () => (v ? showVol(v.id) : dlg.close());
+  $('vf').onsubmit = async (e) => { e.preventDefault(); const b = Object.fromEntries(['first', 'last', 'email', 'phone', 'work', 'role', 'since', 'until', 'hours', 'cert', 'recommender', 'notes'].map((k) => [k, $('v_' + k).value.trim()])); b.inactive = $('v_inactive').checked; b.wantItcb = $('v_want').value.split('\n').map((x) => x.trim()).filter(Boolean); if (v) b.wantIstqb = v.wantIstqb;
+    try { const r = v ? await api('admin/vols/' + v.id, 'PUT', b) : await api('admin/vols', 'POST', b); setVol(r.vol); showVol(r.vol.id); toast(v ? 'הפרטים נשמרו' : 'הכרטיס נוסף'); } catch (x) { $('vf').querySelector('.bad').textContent = x.message; } };
+}
+
+// ---------- import of existing members ----------
+const COLS = { first: ['שם פרטי', 'first'], last: ['שם משפחה', 'last'], name: ['שם מלא', 'שם', 'name'], email: ['דוא', 'מייל', 'email', 'mail'], phone: ['טלפון', 'נייד', 'phone', 'mobile'], work: ['מקום עבודה', 'חברה', 'company', 'work'], role: ['תפקיד', 'role', 'title'], since: ['הצטרפות', 'חבר מ', 'חברה מ', 'since', 'joined'], until: ['תוקף', 'until', 'expiry'] };
+const asDate = (x) => { if (x == null || x === '') return ''; if (x instanceof Date) return x.toISOString().slice(0, 10); const s = String(x).trim(); let m; if (/^\d{4}$/.test(s)) return s + '-01-01'; if (/^\d{5}$/.test(s)) return new Date(Date.UTC(1899, 11, 30) + +s * 864e5).toISOString().slice(0, 10); if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`; if ((m = s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})/))) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; return s; };
+function csv(t) { const rows = []; let row = [], c = '', inq = false; t = t.replace(/^\ufeff/, ''); for (let i = 0; i < t.length; i++) { const ch = t[i]; if (inq) { if (ch === '"' && t[i + 1] === '"') { c += '"'; i++; } else if (ch === '"') inq = false; else c += ch; } else if (ch === '"' && c === '') inq = true; else if (ch === ',' || ch === '\t' || ch === ';') { row.push(c); c = ''; } else if (ch === '\n') { row.push(c); rows.push(row); row = []; c = ''; } else if (ch !== '\r') c += ch; } if (c || row.length) { row.push(c); rows.push(row); } return rows; }
+const loadXlsx = () => window.XLSX ? Promise.resolve() : new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'; s.onload = ok; s.onerror = () => no(new Error('לא הצלחנו לטעון את קורא ה-Excel. אפשר לשמור את הקובץ כ-CSV ולנסות שוב')); document.head.append(s); });
+function importer() {
+  open(`<h2 id="dt">ייבוא חברים קיימים</h2><p class="sub">קובץ Excel או CSV עם שורת כותרות. העמודות שמזוהות: שם פרטי, שם משפחה (או שם מלא), דוא"ל, טלפון, מקום עבודה, תפקיד, תאריך הצטרפות, תוקף. תאריך הצטרפות הוא חובה, ואפשר לכתוב גם שנה בלבד.</p>
+<label style="margin-top:14px">קובץ<input id="if" type="file" accept=".xlsx,.xls,.csv"></label><p class="bad" role="alert"></p><div id="prev"></div><div class="acts" style="margin-top:16px"><button class="go" id="ig" disabled>ייבוא</button><button data-x>סגירה</button></div>`);
+  let rows = [];
+  $('if').onchange = async () => { const bad = dlg.querySelector('.bad'); bad.textContent = ''; rows = []; $('ig').disabled = true; $('prev').innerHTML = '';
+    try { const f = $('if').files[0]; if (!f) return; let t;
+      if (/\.csv$/i.test(f.name)) t = csv(await f.text()); else { await loadXlsx(); const wb = XLSX.read(await f.arrayBuffer(), { cellDates: true }); t = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '' }); }
+      t = t.filter((r) => r.some((c) => String(c).trim())); if (t.length < 2) throw new Error('בקובץ אין שורות נתונים');
+      const head = t[0].map((h) => String(h).trim().toLowerCase()), at = Object.fromEntries(Object.entries(COLS).map(([k, names]) => [k, head.findIndex((h) => names.some((n) => h.includes(n)))]));
+      if (at.first >= 0 && at.name === at.first) at.name = -1;
+      if (at.since < 0) throw new Error('לא מצאנו עמודה של תאריך הצטרפות');
+      if (at.first < 0 && at.name < 0) throw new Error('לא מצאנו עמודה של שם');
+      rows = t.slice(1).map((r) => { const g = (k) => (at[k] >= 0 ? String(r[at[k]] instanceof Date ? asDate(r[at[k]]) : r[at[k]] ?? '').trim() : ''); let first = g('first'), last = g('last'); if (!first && at.name >= 0) { const p = g('name').split(/\s+/); first = p.shift() || ''; last = p.join(' '); } return { first, last, email: g('email'), phone: g('phone'), work: g('work'), role: g('role'), since: asDate(at.since >= 0 ? r[at.since] : ''), until: asDate(at.until >= 0 ? r[at.until] : '') }; });
+      $('prev').innerHTML = `<p class="note" style="margin:12px 0 6px">${rows.length} שורות. תצוגה מקדימה:</p><div class="scroll"><table><thead><tr><th>שם</th><th>דוא"ל</th><th>הצטרפות</th><th>תוקף</th></tr></thead><tbody>${rows.slice(0, 8).map((r) => `<tr><td>${E(r.first)} ${E(r.last)}</td><td dir="ltr">${E(r.email)}</td><td>${E(heDate(r.since))}</td><td>${E(heDate(r.until) || 'שנה מההצטרפות')}</td></tr>`).join('')}</tbody></table></div>`; $('ig').disabled = false;
+    } catch (e) { bad.textContent = e.message; } };
+  $('ig').onclick = () => busy($('ig'), async () => { const r = await api('admin/import', 'POST', { rows }); await load(); tab = 'vols'; draw(); open(`<h2 id="dt">הייבוא הסתיים</h2><p class="sub">נוספו ${r.added} כרטיסים.${r.skipped.length ? ` ${r.skipped.length} שורות דולגו:` : ''}</p>${r.skipped.length ? `<ul class="note">${r.skipped.map((x) => `<li>${E(x)}</li>`).join('')}</ul>` : ''}<div class="acts" style="margin-top:16px"><button data-x class="go">סגירה</button></div>`); });
+}
+
+// ---------- settings ----------
+const LISTS = [['hours', 'השקעת זמן שבועית'], ['heard', 'מהיכן שמעת על ITCB'], ['wantItcb', 'פעילויות רצויות ב-ITCB (למחדשים ולחדשים)'], ['prevItcb', 'פעילויות קודמות ב-ITCB (למחדשים בלבד)'], ['istqb', 'פעילויות ב-ISTQB'], ['commit', 'סעיפי ההתחייבות'], ['docCats', 'סוגי מסמכים בכרטיס']];
+function drawSettings() {
+  const c = D.config;
+  $('view').innerHTML = `<form id="sf"><div class="card"><h2>הטופס</h2><label class="tick q"><input type="checkbox" id="s_open" ${c.open ? 'checked' : ''}><span>הטופס פתוח להגשות</span></label>
+<label class="q">טקסט הפתיחה בטופס<textarea id="s_intro" rows="3" maxlength="1000">${E(c.intro)}</textarea></label>
+<label class="q">מייל להתראה על בקשה חדשה (שורה לכל כתובת)<textarea id="s_notify" rows="2" dir="ltr">${E(c.notify.join('\n'))}</textarea></label><p class="note">${D.mail ? 'בלי כתובת, ההתראה נשלחת למנהל הראשי.' : 'שליחת מיילים עוד לא מחוברת. צריך להגדיר BREVO_API_KEY או RESEND_API_KEY ב-Netlify.'}</p></div>
+<div class="card"><h2>רשימות הבחירה</h2><p class="sub">שורה לכל אפשרות. השינוי מופיע מיד בטופס.</p>${LISTS.map(([k, t]) => `<label class="q">${t}<textarea id="s_${k}" rows="${Math.min(10, c[k].length + 1)}">${E(c[k].join('\n'))}</textarea></label>`).join('')}
+<p class="bad" role="alert"></p><button class="go">שמירת ההגדרות</button></div></form>`;
+  $('sf').onsubmit = async (e) => { e.preventDefault(); const L = (k) => $('s_' + k).value.split('\n').map((x) => x.trim()).filter(Boolean);
+    try { D.config = (await api('admin/config', 'PUT', { open: $('s_open').checked, intro: $('s_intro').value, notify: L('notify'), ...Object.fromEntries(LISTS.map(([k]) => [k, L(k)])) })).config; toast('ההגדרות נשמרו'); $('sf').querySelector('.bad').textContent = ''; } catch (x) { $('sf').querySelector('.bad').textContent = x.message; } };
+}
+
+// ---------- managers ----------
+async function drawUsers() {
+  const { users } = await api('admin/users');
+  $('view').innerHTML = `<div class="card"><h2>מנהלים</h2><p class="sub">כל מנהל רואה ומנהל הכול.</p>${users.map((u) => `<div class="doc"><div><b>${E(u.name)}</b> ${u.email === me.email ? '<span class="pill">אני</span>' : ''}<br><span dir="ltr">${E(u.email)}</span><br><span class="note">${u.lastLogin ? 'כניסה אחרונה ' + heTime(u.lastLogin) : 'עוד לא נכנס/ה'}</span></div>${u.email === me.email ? '' : `<div class="acts"><button class="sm" data-reset="${E(u.email)}">איפוס סיסמה</button><button class="sm danger" data-rm="${E(u.email)}">הסרה</button></div>`}</div>`).join('')}
+<form id="uf" class="inline"><label>שם<input id="un" required maxlength="60"></label><label>אימייל<input id="ue" type="email" dir="ltr" required></label><button class="go">הוספת מנהל</button></form><p class="bad" role="alert"></p></div>`;
+  const pw = (t, p) => open(`<h2 id="dt">${t}</h2><p class="sub">זו סיסמה זמנית. צריך להעביר אותה למנהל/ת, ובכניסה הראשונה תתבקש בחירה של סיסמה חדשה. הסיסמה מוצגת רק עכשיו.</p><p style="margin:16px 0"><span class="pw">${E(p)}</span></p><div class="acts"><button class="go" id="cpw">העתקה</button><button data-x>סגירה</button></div>`) || ($('cpw').onclick = () => navigator.clipboard.writeText(p).then(() => toast('הסיסמה הועתקה')));
+  $('uf').onsubmit = async (e) => { e.preventDefault(); try { const r = await api('admin/users', 'POST', { name: $('un').value, email: $('ue').value }); await drawUsers(); pw('המנהל/ת נוסף/ה', r.password); } catch (x) { $('view').querySelector('.bad').textContent = x.message; } };
+  $('view').querySelectorAll('[data-reset]').forEach((b) => (b.onclick = () => armed(b) && busy(b, async () => pw('הסיסמה אופסה', (await api(`admin/users/${encodeURIComponent(b.dataset.reset)}/reset`, 'POST', {})).password))));
+  $('view').querySelectorAll('[data-rm]').forEach((b) => (b.onclick = () => armed(b) && busy(b, async () => { await api('admin/users/' + encodeURIComponent(b.dataset.rm), 'DELETE'); drawUsers(); })));
+}
+boot();

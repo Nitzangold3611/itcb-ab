@@ -1,0 +1,20 @@
+{
+  "name": "itcb-ab",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:test": "node tests/build.mjs",
+    "dev": "node tests/build.mjs && node tests/server.mjs 8898",
+    "test": "bash tests/run.sh"
+  },
+  "dependencies": {
+    "@netlify/blobs": "^11.1.15",
+    "@netlify/functions": "^7.1.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2"
+  }
+}

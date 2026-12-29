@@ -119,4 +119,7 @@ test("Google Forms history: one card per person with a line per year, merged by 
   const apps = d.apps.filter((a) => a.volId === ron.id); assert.equal(apps.length, 2); assert.ok(apps.every((a) => a.st === "approved"));
   const again = await call("POST", "admin/import-forms", { rows, rule: "old" }, admin); assert.equal(again.d.added, 0); assert.equal((await all()).vols.filter((v) => v.last === "שדה").length, 1);
   const y = await call("POST", "admin/import-forms", { rows: [R({ d: "2026-02-10", first: "גל", last: "אור", email: "gal@example.com", kind: "new" })], rule: "year" }, admin); assert.equal((await all()).vols.find((v) => v.last === "אור").until, "2027-02-10"); assert.equal(y.d.cards, 1);
+  assert.equal((await call("POST", "admin/import-forms", { rows, rule: "date" }, admin)).s, 400);
+  const yr = +(await all()).today.slice(0, 4), f = await call("POST", "admin/import-forms", { rows: [R({ d: `${yr - 1}-03-05`, first: "נועה", last: "בר", email: "noa@example.com" }), R({ d: `${yr - 4}-06-01`, first: "עדי", last: "גל", email: "adi@example.com" })], rule: "date", until: `${yr + 1}-01-31` }, admin);
+  assert.equal(f.d.expired, 1); const v = (await all()).vols; assert.equal(v.find((x) => x.last === "בר").until, `${yr + 1}-01-31`); assert.equal(v.find((x) => x.last === "גל").until, `${yr - 3}-12-31`);
 });

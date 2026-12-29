@@ -239,9 +239,11 @@ async function route(req: Request, context: Context): Promise<Response> {
     return json(out);
   }
   // History from the old Google Forms sheet: every answer becomes an approved request, and each person gets one card with a line per year.
+  // Validity: one fixed end date for everyone whose membership had not already ended under the old two-calendar-year rule, or one of the two rules.
   if (is("POST", "admin", "import-forms")) {
     if (!Array.isArray(b.rows) || !b.rows.length || b.rows.length > 500) return err("הקובץ ריק או גדול מדי (עד 500 תשובות)");
-    const twoYears = b.rule !== "year", now = today(), list_ = (v: unknown) => (Array.isArray(v) ? v.map((x) => txt(x, 200)).filter(Boolean).slice(0, 40) : []);
+    const twoYears = b.rule !== "year", now = today(), fixed = b.rule === "date" ? b.until : "", list_ = (v: unknown) => (Array.isArray(v) ? v.map((x) => txt(x, 200)).filter(Boolean).slice(0, 40) : []);
+    if (b.rule === "date" && !isDate(b.until)) return err("צריך לבחור עד איזה תאריך החברות בתוקף");
     const drive = (v: unknown) => { const u = txt(v, 300); return /^https:\/\/(drive|docs)\.google\.com\//.test(u) ? u : ""; };
     const apps = await list<App>("app/"), vols = await list<Vol>("vol/"), done = new Set(apps.map((a) => a.src).filter(Boolean));
     const nameKey = (f: string, l: string) => (f + " " + l).replace(/\s+/g, " ").trim().toLowerCase();
@@ -260,7 +262,7 @@ async function route(req: Request, context: Context): Promise<Response> {
         m1: "", m2: "", m3: "", m4: "", m5: "", cert: "", certWhich: "", heard: list_(r.heard), heardOther: txt(r.heardOther, 300), recommender: txt(r.recommender, 80), hours: txt(r.hours, 40),
         wantItcb: list_(r.wantItcb), wantItcbOther: txt(r.wantItcbOther, 600), wantIstqb: list_(r.wantIstqb), wantIstqbOther: txt(r.wantIstqbOther, 600), commit: !!r.commit };
       let v = vols.find((x) => (email && x.email === email) || nameKey(x.first, x.last) === nameKey(first, last)) ?? null;
-      const until = twoYears ? `${+r.d.slice(0, 4) + 1}-12-31` : plusYear(r.d), isNew = !v;
+      const old = `${+r.d.slice(0, 4) + 1}-12-31`, until = fixed ? (old >= now ? fixed : old) : twoYears ? old : plusYear(r.d), isNew = !v;
       if (!v) {
         const since = kind === "new" || !stated ? r.d : `${stated}-01-01`;
         v = { id: randomUUID(), first, last, email, phone: f.phone, work: f.work, role: f.role, since, until, inactive: false, hours: f.hours, recommender: f.recommender, wantItcb: [], wantIstqb: [], cert: "", manifest: [], notes: "", events: [], docs: [], created: Date.now() };

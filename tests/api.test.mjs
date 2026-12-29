@@ -107,6 +107,12 @@ test("settings: lists can be edited and reach the form; a second manager can be 
   const k = await call("POST", "login", { email: "karin@itcb.org.il", password: u.d.password }); assert.ok(k.d.user.mustChange);
   assert.equal((await call("DELETE", "admin/users/" + ENV.ADMIN_EMAIL, null, admin)).s, 409);
 });
+test("an import that was cut off (requests saved, cards not) heals on the next import", async () => {
+  S.store.useContext("production"); const row = { t: "x", d: "2025-05-05", first: "חן", last: "ים", email: "hen@example.com", kind: "new" };
+  await S.store.put("app/orphan-1", { id: "orphan-1", kind: "new", st: "approved", created: 1, f: { first: "חן", last: "ים", email: "hen@example.com" }, files: [], log: [], volId: "gone", src: "forms:x:חן ים" });
+  const r = await call("POST", "admin/import-forms", { rows: [row], rule: "old" }, admin); assert.equal(r.d.added, 1); assert.equal(r.d.cards, 1);
+  const d = await all(); assert.ok(!d.apps.some((a) => a.id === "orphan-1")); const v = d.vols.find((x) => x.email === "hen@example.com"); assert.equal(d.apps.filter((a) => a.volId === v.id).length, 1);
+});
 test("requests from another site are refused", async () => { assert.equal((await call("POST", "apply", NEW(), null, { origin: "https://evil.example" })).s, 403); });
 test("Google Forms history: one card per person with a line per year, merged by email or name, and a second import adds nothing", async () => {
   const R = (o) => ({ t: o.d + " 10:00", first: "רון", last: "שדה", work: "חברה", role: "QA", email: "ron@example.com", phone: "0500000000", kind: "renew", joinYear: "2015", prevItcb: ["שיווק"], wantItcb: ["אקרדיטציה"], commit: true, ...o });

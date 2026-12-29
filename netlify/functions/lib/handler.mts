@@ -245,7 +245,11 @@ async function route(req: Request, context: Context): Promise<Response> {
     const twoYears = b.rule !== "year", now = today(), fixed = b.rule === "date" ? b.until : "", list_ = (v: unknown) => (Array.isArray(v) ? v.map((x) => txt(x, 200)).filter(Boolean).slice(0, 40) : []);
     if (b.rule === "date" && !isDate(b.until)) return err("צריך לבחור עד איזה תאריך החברות בתוקף");
     const drive = (v: unknown) => { const u = txt(v, 300); return /^https:\/\/(drive|docs)\.google\.com\//.test(u) ? u : ""; };
-    const apps = await list<App>("app/"), vols = await list<Vol>("vol/"), done = new Set(apps.map((a) => a.src).filter(Boolean));
+    const vols = await list<Vol>("vol/"), all = await list<App>("app/");
+    // An import that was cut off in the middle left requests without a card: remove them, so those answers come in again.
+    const orphans = all.filter((a) => a.src && !vols.some((v) => v.id === a.volId));
+    await Promise.all(orphans.map((a) => del("app/" + a.id)));
+    const apps = all.filter((a) => !orphans.includes(a)), done = new Set(apps.map((a) => a.src).filter(Boolean)), newApps: App[] = [];
     const nameKey = (f: string, l: string) => (f + " " + l).replace(/\s+/g, " ").trim().toLowerCase();
     const out = { added: 0, cards: 0, updated: 0, skipped: [] as string[] }, touched = new Map<string, Vol>(), fresh = new Set<string>();
     const rows = b.rows.map((r: any, i: number) => ({ r: r ?? {}, i })).filter((x: any) => isDate(x.r.d)).sort((x: any, y: any) => x.r.d.localeCompare(y.r.d));
@@ -281,13 +285,15 @@ async function route(req: Request, context: Context): Promise<Response> {
       for (const x of files) v.docs.push({ ...x, cat: x.label, note: "מהטופס של " + r.d.slice(0, 4), t: Date.parse(r.d + "T12:00:00Z"), who: `${first} ${last}` });
       const created = Date.parse(r.d + "T12:00:00Z");
       const a: App = { id: randomUUID(), kind, st: "approved", created, f, files, log: [{ t: created, who: `${first} ${last}`, a: "הבקשה הוגשה ב-Google Forms" }, { t: Date.now(), who: me.name, a: "יובאה כבקשה מאושרת" }], volId: v.id, src };
-      await put("app/" + a.id, a); done.add(src); touched.set(v.id, v); out.added++;
+      newApps.push(a); done.add(src); touched.set(v.id, v); out.added++;
     }
     // An optional list of who is active today (emails or full names): everyone else from the sheet keeps a card and its history, marked not active.
     const active = Array.isArray(b.active) ? new Set<string>(b.active.map((x: unknown) => txt(x, 200).replace(/\s+/g, " ").toLowerCase()).filter(Boolean)) : null;
     let inactive = 0;
     if (active?.size) for (const v of touched.values()) if (!active.has(v.email) && !active.has(nameKey(v.first, v.last))) { v.inactive = true; inactive++; v.events.push(ev("status", "סומן/ה כלא פעיל/ה", me.name, now, { note: "לא ברשימת החברים הפעילים בזמן הייבוא" })); }
-    for (const v of touched.values()) await put("vol/" + v.id, v);
+    // Cards first, then the requests, all at once: one by one this took longer than a function may run.
+    await Promise.all([...touched.values()].map((v) => put("vol/" + v.id, v)));
+    await Promise.all(newApps.map((a) => put("app/" + a.id, a)));
     return json({ ...out, inactive, expired: [...touched.values()].filter((v) => !v.inactive && v.until < now).length });
   }
   if (p[1] === "vols" && p[2]) {

@@ -18,7 +18,7 @@ test("first login forces a new password", async () => {
   const p = await call("POST", "password", { current: ENV.ADMIN_PASSWORD, next: "Second-Pass-456" }, r.c); assert.equal(p.s, 200); admin = p.c;
   assert.equal((await call("GET", "me", null, r.c)).s, 401);
 });
-test("the public form data has the lists but not the notification addresses", async () => { const r = await call("GET", "form"); assert.equal(r.s, 200); assert.deepEqual(r.d.hours, ["שעה בשבוע", "שעתיים בשבוע", "ארבע שעות בשבוע"]); assert.equal(r.d.manifest.length, 5); assert.equal(r.d.notify, undefined); assert.equal(r.d.cats.length, 5); assert.equal(r.d.cats[1].name, "תרגום"); assert.ok(r.d.cats[0].items.includes("שמירה בבחינות")); assert.deepEqual(r.d.wantItcb, r.d.cats.flatMap((c) => c.items)); assert.ok(r.d.prevItcb.includes("תרגום מילון מונחים")); assert.deepEqual(r.d.extras, ["שופט/ת בתחרות", "עריכה במגזין"]); assert.ok(r.d.prevItcb.includes("עריכה במגזין")); assert.ok(!r.d.wantItcb.includes("עריכה במגזין")); });
+test("the public form data has the lists but not the notification addresses", async () => { const r = await call("GET", "form"); assert.equal(r.s, 200); assert.deepEqual(r.d.hours, ["שעה בשבוע", "שעתיים בשבוע", "ארבע שעות בשבוע"]); assert.equal(r.d.manifest, undefined); assert.match(r.d.fields.m2.label, /אני מאמין/); assert.equal(r.d.notify, undefined); assert.equal(r.d.cats.length, 5); assert.equal(r.d.cats[1].name, "תרגום"); assert.ok(r.d.cats[0].items.includes("שמירה בבחינות")); assert.deepEqual(r.d.wantItcb, r.d.cats.flatMap((c) => c.items)); assert.ok(r.d.prevItcb.includes("תרגום מילון מונחים")); assert.deepEqual(r.d.extras, ["שופט/ת בתחרות", "עריכה במגזין"]); assert.ok(r.d.prevItcb.includes("עריכה במגזין")); assert.ok(!r.d.wantItcb.includes("עריכה במגזין")); });
 test("a new candidate must answer the manifest, attach a CV and confirm", async () => {
   for (const [o, re] of [[{ m3: "" }, /מניפסט/], [{ cv: undefined }, /קורות חיים/], [{ cv: { name: "a.exe", data: PDF } }, /סוג הקובץ/], [{ commit: false }, /התחייבות/], [{ cert: "yes", certWhich: "" }, /איזו/], [{ hours: "10 שעות" }, /השקעת זמן/], [{ email: "x" }, /דוא/], [{ wantItcb: ["לא ברשימה"] }, /תחום התנדבות/], [{ wantItcb: [], wantItcbOther: "רק אחר", wantExtra: ["עריכה במגזין"] }, /תחום התנדבות/], [{ kind: "x" }, /לבחור/]]) { const r = await call("POST", "apply", NEW(o)); assert.equal(r.s, 400); assert.match(r.d.error, re); }
   assert.equal((await all()).apps.length, 0);
@@ -138,6 +138,17 @@ test("approval steps of a join request: feedback, interview recommendations, EB 
   const v = (await setSt(a.id, "approved")).d.vol; assert.match(v.events.find((e) => e.type === "joined").note, /אחרי הצבעת ה-EB/);
   assert.equal((await rv({ s1: { text: "שינוי מאוחר" } })).s, 409);
   const rn = await apply(RENEW()); assert.equal((await call("POST", `admin/apps/${rn.id}/review`, { s1: { text: "x" } }, admin)).s, 409);
+});
+test("field settings: a heading can be renamed and a question made optional; name and email always stay a must", async () => {
+  const F = (await call("GET", "form")).d.fields; assert.equal(F.work.label, "מקום עבודה נוכחי"); assert.equal(F.phone.req, true); assert.equal(F.contribute.req, false); assert.equal(F.wantExtra.req, false);
+  assert.match((await call("PUT", "admin/config", { fields: { ...F, role: { label: " ", req: true } } }, admin)).d.error, /חסרה כותרת/);
+  const next = { ...F, work: { label: "חברה", req: true }, phone: { ...F.phone, req: false }, joinYear: { ...F.joinYear, req: false }, m3: { label: "שאלה חדשה", req: false }, cv: { ...F.cv, req: false }, recommender: { ...F.recommender, req: false }, commit: { ...F.commit, req: false }, email: { label: "מייל", req: false }, contribute: { ...F.contribute, req: true } };
+  assert.equal((await call("PUT", "admin/config", { fields: next }, admin)).s, 200); const G = (await call("GET", "form")).d.fields; assert.equal(G.email.req, true); assert.equal(G.email.label, "מייל"); assert.equal(G.phone.req, false);
+  assert.match((await call("POST", "apply", NEW({ work: "" }))).d.error, /^חסר: חברה$/); assert.match((await call("POST", "apply", NEW({ email: "" }))).d.error, /דוא/); assert.match((await call("POST", "apply", NEW({ phone: "12" }))).d.error, /טלפון לא תקין/);
+  MAIL.sent.length = 0; const a = await apply(NEW({ phone: "", joinYear: "", m3: "", cv: undefined, recommender: "", commit: false })); assert.equal(a.f.phone, ""); assert.equal(a.f.joinYear, 0); assert.equal(a.files.length, 0);
+  assert.match(MAIL.sent[1].htmlContent, /<dt>חברה<\/dt>/); assert.match(MAIL.sent[1].htmlContent, /3\. שאלה חדשה/);
+  assert.match((await call("POST", "apply", RENEW({ contribute: "" }))).d.error, /^חסר: היכן לדעתך/); const rn = await apply(RENEW({ contribute: "מיטאפים", joinYear: "" })), v = (await setSt(rn.id, "approved")).d.vol; assert.equal(v.since, (await all()).today);
+  assert.equal((await call("PUT", "admin/config", { fields: F }, admin)).s, 200);
 });
 test("requests from another site are refused", async () => { assert.equal((await call("POST", "apply", NEW(), null, { origin: "https://evil.example" })).s, 403); });
 test("Google Forms history: one card per person with a line per year, merged by email or name, and a second import adds nothing", async () => {

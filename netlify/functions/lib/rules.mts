@@ -13,6 +13,7 @@ export interface Config {
   extras: string[]; // optional extra activities, a list to tick
   prevItcb: string[]; wantItcb: string[]; // every sub-category, flat (worked out from cats; "previous" also allows the extras)
   istqb: string[]; docCats: string[];
+  fields: Labels; // heading and must/optional of every question, after the manager's changes
   notify: string[]; open: boolean;
 }
 export const DEFAULTS: Config = {
@@ -33,13 +34,34 @@ export const DEFAULTS: Config = {
   extras: ["אקסטרא (כבונוס ולא כשדה חובה)", "שופט בתחרות הבדיקות -sutc", "שופט בתחרות בדיקות האוטומציה itac", "עורך במגזין ״עולם הבדיקות", "חבר בצוות הפודקאסט (מראיין, עורך פרק)"],
   prevItcb: [], wantItcb: [], istqb: ISTQB,
   docCats: ["קורות חיים", "מניפסט", "תעודה", "הסכם / התחייבות", "אחר"],
-  notify: [], open: true,
+  notify: [], open: true, fields: {},
 };
 export const MANIFEST = ["רקע על המועמד/ת", "\"אני מאמין\" – עמדות על מקצוע הבדיקות בארץ ובעולם", "דברים שהיית מעוניינ/ת לשפר ביחס למקצוע ו/או ITCB", "מדוע אהיה המועמד/ת המתאימ/ה לתפקיד?", "מה הן תוכניותיי בארגון במידה ואתקבל?"];
+
+// Every question of the form: its default heading, whether it must be answered, and who sees it.
+// The manager can change the heading and the must/optional flag in the settings. "lock": the system cannot work without it.
+export interface FieldDef { label: string; req: boolean; lock?: boolean; who: "all" | "new" | "renew" }
+export const FIELDS: Record<string, FieldDef> = {
+  first: { label: "שם פרטי", req: true, lock: true, who: "all" }, last: { label: "שם משפחה", req: true, lock: true, who: "all" },
+  work: { label: "מקום עבודה נוכחי", req: true, who: "all" }, role: { label: "תפקיד", req: true, who: "all" },
+  email: { label: "כתובת דוא\"ל", req: true, lock: true, who: "all" }, phone: { label: "טלפון נייד", req: true, who: "all" },
+  kind: { label: "סוג הבקשה", req: true, lock: true, who: "all" }, joinYear: { label: "שנת הצטרפות ל-AB", req: true, who: "all" },
+  m1: { label: MANIFEST[0], req: true, who: "new" }, m2: { label: MANIFEST[1], req: true, who: "new" }, m3: { label: MANIFEST[2], req: true, who: "new" }, m4: { label: MANIFEST[3], req: true, who: "new" }, m5: { label: MANIFEST[4], req: true, who: "new" },
+  cert: { label: "האם יש לך תעודת הסמכה של ISTQB?", req: true, who: "new" },
+  heard: { label: "מהיכן שמעת על ITCB", req: true, who: "new" }, recommender: { label: "שם ממליץ החבר/ה ב-AB או ב-EB", req: true, who: "new" },
+  hours: { label: "השקעת זמן שבועית לפעילות הארגון", req: true, who: "new" }, cv: { label: "נא לצרף קובץ קו\"ח (בפורמט PDF או WORD)", req: true, who: "new" },
+  prevItcb: { label: "פעילויות קודמות ב-ITCB (מתקופת חידוש החברות האחרונה)", req: true, who: "renew" }, prevIstqb: { label: "פעילויות קודמות ב-ISTQB (מתקופת חידוש החברות האחרונה)", req: true, who: "renew" },
+  wantItcb: { label: "תחומי התנדבות רצויים מבחינתך ב-ITCB", req: true, who: "all" }, wantExtra: { label: "פעילויות אקסטרה", req: false, who: "all" },
+  wantIstqb: { label: "פעילויות רצויות מבחינתך ב-ISTQB", req: true, who: "new" }, contribute: { label: "היכן לדעתך תוכל/י לתרום בארגון ITCB", req: false, who: "renew" },
+  commit: { label: "בתקופת חברותי, אני מתחייב/ת:", req: true, who: "all" },
+};
+export type Labels = Record<string, { label: string; req: boolean }>;
 
 export async function config(): Promise<Config> {
   // The flat activity lists that were saved before categories existed are not used any more: their content is in the default categories above.
   const c: Config = { ...DEFAULTS, ...((await get<Partial<Config>>("config/form")) ?? {}) };
+  const saved = c.fields ?? {}; c.fields = {};
+  for (const [k, d] of Object.entries(FIELDS)) c.fields[k] = { label: saved[k]?.label || d.label, req: d.lock ? true : saved[k]?.req ?? d.req };
   c.wantItcb = [...new Set(c.cats.flatMap((x) => x.items))]; c.prevItcb = [...new Set([...c.wantItcb, ...c.extras])];
   return c;
 }
@@ -54,6 +76,12 @@ export async function saveConfig(b: any): Promise<string | null> {
     if (new Set(cats.map((x) => x.name)).size !== cats.length) return "יש שתי קטגוריות עם אותו שם";
     next.cats = cats;
   }
+  if (b.fields !== undefined) {
+    if (!b.fields || typeof b.fields !== "object") return "הגדרות השדות לא תקינות";
+    const f: Labels = {};
+    for (const [k, d] of Object.entries(FIELDS)) { const x = b.fields[k] ?? c.fields[k], label = String(x?.label ?? "").trim().slice(0, 300); if (!label) return `לשדה "${d.label}" חסרה כותרת`; f[k] = { label, req: d.lock ? true : !!x.req }; }
+    next.fields = f;
+  }
   if (b.extras !== undefined) { const l = lines(b.extras, 40); if (!l) return "רשימת פעילויות האקסטרה לא תקינה"; next.extras = l; }
   for (const k of ["commit", "hours", "heard", "istqb", "docCats"] as const) { if (b[k] === undefined) continue; const l = lines(b[k], 40, k === "commit" ? 300 : 120); if (!l || !l.length) return "רשימה לא יכולה להיות ריקה"; next[k] = l; }
   if (b.notify !== undefined) { const l = lines(b.notify, 10); if (!l || l.some((e) => !EMAIL.test(e))) return "אחת מכתובות המייל להתראות לא תקינה"; next.notify = l.map((e) => e.toLowerCase()); }
@@ -67,36 +95,40 @@ const picks = (v: unknown, allowed: string[]) => (Array.isArray(v) ? allowed.fil
 /** Returns the cleaned answers, or a message that says what is missing. */
 export function appFields(b: any, kind: "new" | "renew", c: Config): Fields | string {
   const f: Fields = {
-    first: txt(b.first, 40), last: txt(b.last, 40), work: txt(b.work, 80), role: txt(b.role, 80), email: txt(b.email, 120).toLowerCase(), phone: txt(b.phone, 20), joinYear: Number(b.joinYear),
+    first: txt(b.first, 40), last: txt(b.last, 40), work: txt(b.work, 80), role: txt(b.role, 80), email: txt(b.email, 120).toLowerCase(), phone: txt(b.phone, 20), joinYear: Number(b.joinYear) || 0,
     prevItcb: [], prevItcbOther: "", prevIstqb: [], prevIstqbOther: "", contribute: "",
     m1: "", m2: "", m3: "", m4: "", m5: "", cert: "", certWhich: "", heard: [], heardOther: "", recommender: "", hours: "",
     wantItcb: picks(b.wantItcb, c.wantItcb), wantExtra: picks(b.wantExtra, c.extras), wantItcbOther: txt(b.wantItcbOther, 300), wantIstqb: [], wantIstqbOther: "", commit: b.commit === true,
   };
-  const need = (v: string, what: string) => (v ? null : `חסר: ${what}`);
+  const F = c.fields, must = (k: string) => F[k].req;
+  /** A text answer that the settings mark as a must. */
+  const need = (k: "first" | "last" | "work" | "role" | "phone" | "recommender" | "hours" | "contribute") => (must(k) && !f[k] ? `חסר: ${F[k].label}` : null);
   const year = new Date().getFullYear();
-  let e = need(f.first, "שם פרטי") ?? need(f.last, "שם משפחה") ?? need(f.work, "מקום עבודה נוכחי") ?? need(f.role, "תפקיד") ?? need(f.phone, "טלפון נייד");
+  let e = need("first") ?? need("last") ?? need("work") ?? need("role") ?? need("phone");
   if (e) return e;
   if (!EMAIL.test(f.email)) return "כתובת הדוא\"ל לא תקינה";
-  if (!/^[\d+\-() ]{9,20}$/.test(f.phone)) return "מספר הטלפון לא תקין";
-  if (!Number.isInteger(f.joinYear) || f.joinYear < 2004 || f.joinYear > year + 1) return "צריך לבחור שנת הצטרפות ל-AB";
+  if (f.phone && !/^[\d+\-() ]{9,20}$/.test(f.phone)) return "מספר הטלפון לא תקין";
+  if (f.joinYear ? !Number.isInteger(f.joinYear) || f.joinYear < 2004 || f.joinYear > year + 1 : must("joinYear")) return `צריך לבחור: ${F.joinYear.label}`;
   if (kind === "renew") {
     f.prevItcb = picks(b.prevItcb, c.prevItcb); f.prevItcbOther = txt(b.prevItcbOther, 300);
     f.prevIstqb = picks(b.prevIstqb, c.istqb); f.prevIstqbOther = txt(b.prevIstqbOther, 300); f.contribute = txt(b.contribute, 2000);
-    if (!f.prevItcb.length && !f.prevItcbOther) return "צריך לסמן לפחות פעילות קודמת אחת ב-ITCB, או לכתוב ב\"אחר\"";
-    if (!f.prevIstqb.length && !f.prevIstqbOther) return "צריך לסמן לפחות פעילות קודמת אחת ב-ISTQB, או לכתוב ב\"אחר\"";
+    if (must("prevItcb") && !f.prevItcb.length && !f.prevItcbOther) return "צריך לסמן לפחות פעילות קודמת אחת ב-ITCB, או לכתוב ב\"אחר\"";
+    if (must("prevIstqb") && !f.prevIstqb.length && !f.prevIstqbOther) return "צריך לסמן לפחות פעילות קודמת אחת ב-ISTQB, או לכתוב ב\"אחר\"";
+    e = need("contribute"); if (e) return e;
   } else {
-    for (const k of ["m1", "m2", "m3", "m4", "m5"] as const) { f[k] = txt(b[k], 4000); if (!f[k]) return `חסרה תשובה במניפסט: ${MANIFEST[+k[1] - 1]}`; }
+    for (const k of ["m1", "m2", "m3", "m4", "m5"] as const) { f[k] = txt(b[k], 4000); if (must(k) && !f[k]) return `חסרה תשובה במניפסט: ${F[k].label}`; }
     f.cert = b.cert === "yes" ? "yes" : b.cert === "no" ? "no" : ""; f.certWhich = f.cert === "yes" ? txt(b.certWhich, 200) : "";
-    if (!f.cert) return "צריך לענות אם יש לך תעודת הסמכה של ISTQB";
+    if (must("cert") && !f.cert) return `צריך לענות: ${F.cert.label}`;
     if (f.cert === "yes" && !f.certWhich) return "צריך לכתוב איזו תעודת הסמכה של ISTQB יש לך";
     f.heard = picks(b.heard, c.heard); f.heardOther = txt(b.heardOther, 200); f.recommender = txt(b.recommender, 80); f.hours = c.hours.includes(b.hours) ? b.hours : "";
     f.wantIstqb = picks(b.wantIstqb, [...c.istqb, NO_ISTQB]); f.wantIstqbOther = txt(b.wantIstqbOther, 300);
-    if (!f.heard.length && !f.heardOther) return "צריך לסמן מהיכן שמעת על ITCB";
-    e = need(f.recommender, "שם הממליץ") ?? need(f.hours, "השקעת זמן שבועית"); if (e) return e;
-    if (!f.wantIstqb.length && !f.wantIstqbOther) return "צריך לסמן פעילות רצויה ב-ISTQB, או לסמן שאין באפשרותך להתחייב כרגע";
+    if (must("heard") && !f.heard.length && !f.heardOther) return `צריך לסמן: ${F.heard.label}`;
+    e = need("recommender") ?? need("hours"); if (e) return e;
+    if (must("wantIstqb") && !f.wantIstqb.length && !f.wantIstqbOther) return "צריך לסמן פעילות רצויה ב-ISTQB, או לסמן שאין באפשרותך להתחייב כרגע";
   }
-  if (!f.wantItcb.length) return "צריך לבחור לפחות תחום התנדבות אחד ב-ITCB: קטגוריה, ובתוכה תת-קטגוריה";
-  if (!f.commit) return "צריך לאשר את ההתחייבות";
+  if (must("wantItcb") && !f.wantItcb.length) return "צריך לבחור לפחות תחום התנדבות אחד ב-ITCB: קטגוריה, ובתוכה תת-קטגוריה";
+  if (must("wantExtra") && !f.wantExtra!.length) return `צריך לסמן לפחות אחת: ${F.wantExtra.label}`;
+  if (must("commit") && !f.commit) return "צריך לאשר את ההתחייבות";
   return f;
 }
 

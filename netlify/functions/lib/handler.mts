@@ -2,7 +2,7 @@ import type { Context } from "@netlify/functions";
 import { randomUUID, createHmac, timingSafeEqual } from "node:crypto";
 import { useContext, get, put, putNew, del, list, putBytes, getBytes, type App, type AppStatus, type Vol, type User, type FileRef, type Ev, type EventType, type Doc } from "./store.mts";
 import { hashPw, checkPw, tempPw, cleanPw, cleanEmail, sessionCookie, clearCookie, whoIs, ensureAdmin, isLocked, miss, forgive, envReset, primeReset, sessionKey } from "./auth.mts";
-import { config, saveConfig, appFields, readFile, MANIFEST, NO_ISTQB, EMAIL, today, isDate, plusYear, heDate } from "./rules.mts";
+import { config, saveConfig, appFields, readFile, NO_ISTQB, EMAIL, today, isDate, plusYear, heDate } from "./rules.mts";
 import { appPage, appBody, mailWrap, E, KIND, ST, REC } from "./render.mts";
 import { send, mailReady } from "./mail.mts";
 import { zip } from "./zip.mts";
@@ -47,10 +47,10 @@ async function approve(a: App, who: string): Promise<Vol> {
   v ??= (await list<Vol>("vol/")).find((x) => x.email === f.email) ?? null;
   const docs: Doc[] = a.files.map((x) => ({ ...x, cat: x.label, note: "צורף לטופס", t: Date.now(), who: `${f.first} ${f.last}` }));
   if (!v) {
-    const since = a.kind === "new" ? now : `${f.joinYear}-01-01`;
+    const since = a.kind === "new" || !f.joinYear ? now : `${f.joinYear}-01-01`;
     v = { id: randomUUID(), first: f.first, last: f.last, email: f.email, phone: f.phone, work: f.work, role: f.role, since, until: plusYear(now), inactive: false, hours: f.hours, recommender: f.recommender, wantItcb: [], wantIstqb: [], cert: "", manifest: [], notes: "", events: [], docs: [], created: Date.now() };
     if (a.kind === "new") v.events.push(ev("joined", "הצטרף/ה ל-AB", who, now, { note: `הבקשה אושרה${a.review?.s3 ? " אחרי הצבעת ה-EB" : ""}. החברות בתוקף עד ${heDate(v.until)}` }));
-    else v.events.push(ev("joined", "חבר/ה ב-AB משנת " + f.joinYear, who, since, { note: "לפי שנת ההצטרפות שבטופס. אפשר לעדכן את התאריך המדויק בכרטיס" }), ev("renewed", "חידוש חברות", who, now, { note: "בתוקף עד " + heDate(v.until) }));
+    else v.events.push(ev("joined", "חבר/ה ב-AB משנת " + since.slice(0, 4), who, since, { note: "לפי שנת ההצטרפות שבטופס. אפשר לעדכן את התאריך המדויק בכרטיס" }), ev("renewed", "חידוש חברות", who, now, { note: "בתוקף עד " + heDate(v.until) }));
   } else {
     v.until = plusYear(v.until > now ? v.until : now); v.inactive = false;
     Object.assign(v, { first: f.first, last: f.last, email: f.email, phone: f.phone, work: f.work, role: f.role });
@@ -94,7 +94,7 @@ async function route(req: Request, context: Context): Promise<Response> {
   const cfg = await config();
 
   // ---------- public ----------
-  if (is("GET", "form")) { const { notify, docCats, ...pub } = cfg; return json({ ...pub, manifest: MANIFEST, noIstqb: NO_ISTQB }); }
+  if (is("GET", "form")) { const { notify, docCats, ...pub } = cfg; return json({ ...pub, noIstqb: NO_ISTQB }); }
   if (is("GET", "renew")) {
     const v = await byLink(url.searchParams.get("r"));
     return v ? json({ first: v.first, last: v.last, work: v.work, role: v.role, email: v.email, phone: v.phone, joinYear: +v.since.slice(0, 4), until: v.until }) : err("הקישור לא תקין. אפשר למלא את הטופס הרגיל", 404);
@@ -108,7 +108,7 @@ async function route(req: Request, context: Context): Promise<Response> {
     const linked = b.r ? await byLink(b.r) : null;
     let cv = null;
     if (b.cv) { cv = readFile(b.cv, ["pdf", "doc", "docx"]); if (typeof cv === "string") return err(cv); }
-    else if (kind === "new") return err("צריך לצרף קובץ קורות חיים (PDF או Word)");
+    else if (kind === "new" && cfg.fields.cv.req) return err("צריך לצרף קובץ קורות חיים (PDF או Word)");
     if ((await list<App>("app/")).some((x) => x.f.email === f.email && OPEN.includes(x.st))) return err("כבר התקבלה בקשה עם כתובת הדוא\"ל הזו והיא בטיפול. אין צורך לשלוח שוב", 409);
     if (!(await quota(context.ip || "?"))) return err("נשלחו יותר מדי טפסים היום. אפשר לנסות שוב מחר", 429);
     const a: App = { id: randomUUID(), kind, st: "new", created: Date.now(), f, files: cv ? [await saveFile(cv, "קורות חיים")] : [], log: [{ t: Date.now(), who: `${f.first} ${f.last}`, a: "הבקשה הוגשה" }], ...(linked ? { volId: linked.id } : {}) };
@@ -116,7 +116,7 @@ async function route(req: Request, context: Context): Promise<Response> {
     // Emails never block the request: the form is already saved.
     await send({ to: [f.email], subject: kind === "new" ? "קיבלנו את טופס המועמדות שלך ל-AB של ITCB" : "קיבלנו את טופס חידוש החברות שלך ב-AB של ITCB", html: mailWrap(`<p>שלום ${E(f.first)},</p><p>תודה! הטופס שלך (${KIND[kind]}) התקבל ונמצא בבדיקה. נעדכן אותך במייל כשתתקבל החלטה.</p>`) });
     const to = cfg.notify.length ? cfg.notify : [cleanEmail(Netlify.env.get("ADMIN_EMAIL"))].filter(Boolean);
-    await send({ to, subject: `בקשה חדשה ל-AB: ${f.first} ${f.last} (${KIND[kind]})`, replyTo: f.email, html: mailWrap(appBody(a) + `<p><a href="${E(url.origin)}/admin">לטיפול בבקשה באזור הניהול</a></p>`), files: await filesOf(a.files) });
+    await send({ to, subject: `בקשה חדשה ל-AB: ${f.first} ${f.last} (${KIND[kind]})`, replyTo: f.email, html: mailWrap(appBody(a, "", cfg.fields) + `<p><a href="${E(url.origin)}/admin">לטיפול בבקשה באזור הניהול</a></p>`), files: await filesOf(a.files) });
     return json({ ok: true }, 201);
   }
 
@@ -217,15 +217,15 @@ async function route(req: Request, context: Context): Promise<Response> {
       const to: string[] = Array.isArray(b.to) ? [...new Set<string>(b.to.map(cleanEmail))].slice(0, 20) : [];
       if (!to.length || to.some((e) => !EMAIL.test(e))) return err("צריך להזין כתובת מייל תקינה אחת לפחות");
       const files = b.files === false ? [] : await filesOf(a.files);
-      const e = await send({ to, subject: `בקשה ל-AB: ${a.f.first} ${a.f.last} (${KIND[a.kind]})`, replyTo: me.email, html: mailWrap(appBody(a, note)), files });
+      const e = await send({ to, subject: `בקשה ל-AB: ${a.f.first} ${a.f.last} (${KIND[a.kind]})`, replyTo: me.email, html: mailWrap(appBody(a, note, cfg.fields)), files });
       if (e) return err(e, 502);
       a.log.push({ t: Date.now(), who: me.name, a: `נשלחה במייל אל ${to.join(", ")}${files.length ? ` (עם ${files.length === 1 ? "קובץ מצורף" : files.length + " קבצים מצורפים"})` : ""}`, ...(note ? { note } : {}) });
       await put("app/" + a.id, a); return json({ app: a });
     }
-    if (is("GET", "admin", "apps", "*", "print")) return new Response(appPage(a, { logo: "/assets/itcb-logo.png", script: true, internal: true }), { headers: { "content-type": "text/html;charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; img-src 'self'" } });
+    if (is("GET", "admin", "apps", "*", "print")) return new Response(appPage(a, { logo: "/assets/itcb-logo.png", script: true, internal: true, labels: cfg.fields }), { headers: { "content-type": "text/html;charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; img-src 'self'" } });
     if (is("GET", "admin", "apps", "*", "export")) {
       const name = `${a.f.first} ${a.f.last} - ${KIND[a.kind]}`.replace(/[\\/:*?"<>|]/g, "_");
-      const z = zip([{ name: "פרטי הבקשה.html", bytes: new TextEncoder().encode(appPage(a, { internal: true })) }, ...(await filesOf(a.files))]);
+      const z = zip([{ name: "פרטי הבקשה.html", bytes: new TextEncoder().encode(appPage(a, { internal: true, labels: cfg.fields })) }, ...(await filesOf(a.files))]);
       return new Response(z as BodyInit, { headers: { "content-type": "application/zip", "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name)}.zip`, "cache-control": "no-store" } });
     }
     if (is("DELETE", "admin", "apps", "*")) {

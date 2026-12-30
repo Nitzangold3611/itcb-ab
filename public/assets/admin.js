@@ -4,11 +4,12 @@ import { $, E, api, toast, fileOf, heDate, heTime } from './shared.js';
 const app = $('app'), dlg = $('dlg');
 const ST = { new: 'חדשה', review: 'בבדיקה', missing: 'חסרים פרטים', approved: 'אושרה', rejected: 'נדחתה', cancelled: 'בוטלה' }, KIND = { new: 'מועמדות ראשונה', renew: 'חידוש חברות' };
 const EV = { joined: 'הצטרפות', applied: 'טופס', renewed: 'חידוש', volunteered: 'התנדבות', doc: 'מסמך', updated: 'עדכון', note: 'הערה', status: 'סטטוס' };
-const MANIFEST = ['רקע על המועמד/ת', '"אני מאמין" – עמדות על מקצוע הבדיקות בארץ ובעולם', 'דברים שהיית מעוניינ/ת לשפר ביחס למקצוע ו/או ITCB', 'מדוע אהיה המועמד/ת המתאימ/ה לתפקיד?', 'מה הן תוכניותיי בארגון במידה ואתקבל?'];
+const MANIFEST0 = ['רקע על המועמד/ת', '"אני מאמין" – עמדות על מקצוע הבדיקות בארץ ובעולם', 'דברים שהיית מעוניינ/ת לשפר ביחס למקצוע ו/או ITCB', 'מדוע אהיה המועמד/ת המתאימ/ה לתפקיד?', 'מה הן תוכניותיי בארגון במידה ואתקבל?'];
 const REC = { yes: 'ממליץ/ה לקבל', no: 'לא ממליץ/ה לקבל', more: 'נדרש בירור נוסף' };
 /** Where a request to join stands in its three approval steps. */
 function stageOf(a) { const r = a.review || { recs: [] }, d1 = !!r.s1, d2 = r.recs.length > 0, d3 = !!r.s3; return { r, d1, d2, d3, now: !d1 ? 1 : !d2 ? 2 : !d3 ? 3 : 4 }; }
 const STAGE = ['', 'שלב 1: משוב מנהל/ת', 'שלב 2: ראיון בזום', 'שלב 3: הצבעת ה-EB', 'ממתינה להחלטה סופית'];
+const MANIFEST = { map: (fn) => MANIFEST0.map((m, i) => fn(D.config.fields?.['m' + (i + 1)]?.label || m, i)) }; // manifest headings as set in the settings
 let me, D = { apps: [], vols: [], config: {}, mail: false, today: '' }, tab = 'apps', filter = 'open', vfilter = 'all', q = '';
 
 const plus = (d, days) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + days); return x.toISOString().slice(0, 10); };
@@ -241,12 +242,15 @@ function importer() {
 }
 
 // ---------- settings ----------
+const FIELD_ORDER = [['first', 'all', 1], ['last', 'all', 1], ['work', 'all'], ['role', 'all'], ['email', 'all', 1], ['phone', 'all'], ['kind', 'all', 1], ['joinYear', 'all'], ['wantItcb', 'all'], ['wantExtra', 'all'], ['commit', 'all'], ['m1', 'new'], ['m2', 'new'], ['m3', 'new'], ['m4', 'new'], ['m5', 'new'], ['cert', 'new'], ['heard', 'new'], ['recommender', 'new'], ['hours', 'new'], ['cv', 'new'], ['wantIstqb', 'new'], ['prevItcb', 'renew'], ['prevIstqb', 'renew'], ['contribute', 'renew']];
 const LISTS = [['hours', 'השקעת זמן שבועית'], ['heard', 'מהיכן שמעת על ITCB'], ['istqb', 'פעילויות ב-ISTQB'], ['commit', 'סעיפי ההתחייבות'], ['docCats', 'סוגי מסמכים בכרטיס']];
 function drawSettings() {
   const c = D.config;
   $('view').innerHTML = `<form id="sf"><div class="card"><h2>הטופס</h2><label class="tick q"><input type="checkbox" id="s_open" ${c.open ? 'checked' : ''}><span>הטופס פתוח להגשות</span></label>
 <label class="q">טקסט הפתיחה בטופס<textarea id="s_intro" rows="3" maxlength="1000">${E(c.intro)}</textarea></label>
 <label class="q">מייל להתראה על בקשה חדשה (שורה לכל כתובת)<textarea id="s_notify" rows="2" dir="ltr">${E(c.notify.join('\n'))}</textarea></label><p class="note">${D.mail ? 'בלי כתובת, ההתראה נשלחת למנהל הראשי.' : 'שליחת מיילים עוד לא מחוברת. צריך להגדיר BREVO_API_KEY או RESEND_API_KEY ב-Netlify.'}</p></div>
+<div class="card"><h2>שדות הטופס</h2><p class="sub">אפשר לשנות את הכותרת של כל שדה, ולקבוע אם חובה לענות עליו. שם, דוא"ל וסוג הבקשה תמיד חובה, כי המערכת לא יכולה לעבוד בלעדיהם.</p>
+${[['all', 'לכולם'], ['new', 'הצטרפות בלבד'], ['renew', 'חידוש בלבד']].map(([w, t]) => `<h3 style="margin-top:18px">${t}</h3>${FIELD_ORDER.filter(([, who]) => who === w).map(([k, , lock]) => `<div class="frow"><label>כותרת<input data-fl="${k}" maxlength="300" value="${E(c.fields[k].label)}"></label><label class="tick"><input type="checkbox" data-fr="${k}" ${c.fields[k].req ? 'checked' : ''} ${lock ? 'disabled' : ''}><span>חובה</span></label></div>`).join('')}`).join('')}</div>
 <div class="card"><h2>תחומי התנדבות ב-ITCB</h2><p class="sub">שם קטגוריה בשורה משלה, ומתחתיה תת-קטגוריות, כל אחת בשורה שמתחילה במקף. בטופס, סימון קטגוריה פותח את התת-קטגוריות שלה. הרשימה משמשת גם ל"פעילויות קודמות" וגם ל"תחומים רצויים".</p>
 <label class="q">קטגוריות ותת-קטגוריות<textarea id="s_cats" rows="${Math.min(26, c.cats.reduce((n, x) => n + x.items.length + 2, 0))}">${E(c.cats.map((x) => x.name + '\n' + x.items.map((i) => '- ' + i).join('\n')).join('\n\n'))}</textarea></label>
 <label class="q">פעילויות אקסטרה (שורה לכל פעילות). רשימת סימון בטופס, לא חובה<textarea id="s_extras" rows="${Math.max(3, c.extras.length + 1)}">${E(c.extras.join('\n'))}</textarea></label></div>
@@ -254,7 +258,7 @@ function drawSettings() {
 <p class="bad" role="alert"></p><button class="go">שמירת ההגדרות</button></div></form>`;
   $('sf').onsubmit = async (e) => { e.preventDefault(); const L = (k) => $('s_' + k).value.split('\n').map((x) => x.trim()).filter(Boolean);
     const cats = []; for (const l of $('s_cats').value.split('\n').map((x) => x.trim()).filter(Boolean)) { if (/^[-–•*]/.test(l)) { if (!cats.length) return ($('sf').querySelector('.bad').textContent = 'תת-קטגוריה צריכה לבוא אחרי שורה עם שם קטגוריה'); cats.at(-1).items.push(l.replace(/^[-–•*]\s*/, '')); } else cats.push({ name: l, items: [] }); }
-    try { D.config = (await api('admin/config', 'PUT', { cats, extras: L('extras'), open: $('s_open').checked, intro: $('s_intro').value, notify: L('notify'), ...Object.fromEntries(LISTS.map(([k]) => [k, L(k)])) })).config; toast('ההגדרות נשמרו'); $('sf').querySelector('.bad').textContent = ''; } catch (x) { $('sf').querySelector('.bad').textContent = x.message; } };
+    try { D.config = (await api('admin/config', 'PUT', { cats, extras: L('extras'), fields: Object.fromEntries(FIELD_ORDER.map(([k]) => [k, { label: $('sf').querySelector(`[data-fl=${k}]`).value, req: $('sf').querySelector(`[data-fr=${k}]`).checked }])), open: $('s_open').checked, intro: $('s_intro').value, notify: L('notify'), ...Object.fromEntries(LISTS.map(([k]) => [k, L(k)])) })).config; toast('ההגדרות נשמרו'); $('sf').querySelector('.bad').textContent = ''; } catch (x) { $('sf').querySelector('.bad').textContent = x.message; } };
 }
 
 // ---------- managers ----------

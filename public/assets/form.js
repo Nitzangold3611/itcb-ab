@@ -3,12 +3,14 @@ import { $, E, api, toast, fileOf } from './shared.js';
 
 const app = $('app'), r = new URLSearchParams(location.search).get('r');
 const ticks = (name, list) => list.map((x) => `<label class="tick"><input type="checkbox" name="${name}" value="${E(x)}"><span>${E(x)}</span></label>`).join('');
-const group = (name, title, list, other = 'פעילות נוספת שאינה רשומה (אחר)') => `<fieldset class="q"><legend>${title} <span class="req">*</span></legend>${ticks(name, list)}<label class="note" style="margin-top:6px">${other}<input id="${name}Other" maxlength="300"></label></fieldset>`;
+const group = (name, list, other = 'פעילות נוספת שאינה רשומה (אחר)') => `<fieldset class="q"><legend>${lab(name)}</legend>${ticks(name, list)}<label class="note" style="margin-top:6px">${other}<input id="${name}Other" maxlength="300"></label></fieldset>`;
 const req = '<span class="req">*</span>';
+// Heading of a question as set in the settings, with a star when it must be answered.
+const lab = (k) => `${E(C.fields[k].label)}${C.fields[k].req ? ' ' + req : ''}`, opt = (k) => (C.fields[k].req ? '' : ' <span class="note">(לא חובה)</span>');
 // The heading follows the kind of request: a member who renews is not a candidate.
 const TITLE = { '': 'טופס הצטרפות וחידוש חברות ב-AB (Advisory Board)', new: 'טופס מועמדות ל-AB (Advisory Board)', renew: 'טופס חידוש חברות ב-AB (Advisory Board)' };
 // Volunteering areas: ticking a category opens its sub-categories.
-const tree = (name, title, extra) => `<fieldset class="q tree" data-tree="${name}"><legend>${title} ${req}</legend><p class="note">בוחרים קטגוריה, ואז מסמנים בתוכה את התחומים המתאימים.</p>${C.cats.map((c, i) => `<div class="cat"><label class="tick"><input type="checkbox" data-cat="${i}" aria-expanded="false" aria-controls="${name}-c${i}"><span><b>${E(c.name)}</b></span></label><div class="sub" id="${name}-c${i}" hidden>${ticks(name, c.items)}</div></div>`).join('')}${C.extras.length ? `<div class="cat" style="background:var(--bg)"><p style="padding:8px 0 2px"><b>פעילויות אקסטרה</b> <span class="note">(לא חובה)</span></p>${ticks(name === 'wantItcb' ? 'wantExtra' : name, C.extras)}</div>` : ''}<label class="note" style="margin-top:10px">${extra}<input id="${name}Other" maxlength="300"></label></fieldset>`;
+const tree = (name, extra) => `<fieldset class="q tree" data-tree="${name}"><legend>${lab(name)}</legend><p class="note">בוחרים קטגוריה, ואז מסמנים בתוכה את התחומים המתאימים.</p>${C.cats.map((c, i) => `<div class="cat"><label class="tick"><input type="checkbox" data-cat="${i}" aria-expanded="false" aria-controls="${name}-c${i}"><span><b>${E(c.name)}</b></span></label><div class="sub" id="${name}-c${i}" hidden>${ticks(name, c.items)}</div></div>`).join('')}${C.extras.length ? `<div class="cat" style="background:var(--bg)"><p style="padding:8px 0 2px"><b>${lab('wantExtra')}</b>${opt('wantExtra')}</p>${ticks(name === 'wantItcb' ? 'wantExtra' : name, C.extras)}</div>` : ''}<label class="note" style="margin-top:10px">${extra}<input id="${name}Other" maxlength="300"></label></fieldset>`;
 
 let C;
 try {
@@ -23,37 +25,37 @@ function draw(pre) {
   app.innerHTML = `<h1 id="title">${TITLE['']}</h1><p class="sub">${E(C.intro)}</p>
 <form id="f" novalidate style="margin-top:20px">
 <div class="card"><div class="fg">
-<label>שם פרטי ${req}<input id="first" required maxlength="40" autocomplete="given-name"></label><label>שם משפחה ${req}<input id="last" required maxlength="40" autocomplete="family-name"></label>
-<label>מקום עבודה נוכחי ${req}<input id="work" required maxlength="80" autocomplete="organization"></label><label>תפקיד ${req}<input id="role" required maxlength="80" autocomplete="organization-title"></label>
-<label>כתובת דוא"ל ${req}<input id="email" type="email" required dir="ltr" maxlength="120" autocomplete="email"></label><label>טלפון נייד ${req}<input id="phone" type="tel" required dir="ltr" maxlength="20" autocomplete="tel"></label>
-<label>סוג הבקשה ${req}<select id="kind" required><option value="">בחירה</option><option value="new">הצטרפות (מועמדות ראשונה)</option><option value="renew">חידוש חברות</option></select></label>
-<label>שנת הצטרפות ל-AB ${req}<select id="joinYear" required><option value="">בחירה</option>${years.map((x) => `<option>${x}</option>`).join('')}</select></label>
+<label>${lab('first')}<input id="first" required maxlength="40" autocomplete="given-name"></label><label>${lab('last')}<input id="last" required maxlength="40" autocomplete="family-name"></label>
+<label>${lab('work')}<input id="work" required maxlength="80" autocomplete="organization"></label><label>${lab('role')}<input id="role" required maxlength="80" autocomplete="organization-title"></label>
+<label>${lab('email')}<input id="email" type="email" required dir="ltr" maxlength="120" autocomplete="email"></label><label>${lab('phone')}<input id="phone" type="tel" required dir="ltr" maxlength="20" autocomplete="tel"></label>
+<label>${lab('kind')}<select id="kind" required><option value="">בחירה</option><option value="new">הצטרפות (מועמדות ראשונה)</option><option value="renew">חידוש חברות</option></select></label>
+<label>${lab('joinYear')}<select id="joinYear" required><option value="">בחירה</option>${years.map((x) => `<option>${x}</option>`).join('')}</select></label>
 <label class="hp" aria-hidden="true">אתר<input id="website" tabindex="-1" autocomplete="off"></label>
 </div></div>
 
 <div id="s-new" hidden>
 <div class="card"><div class="sec"><h2>מניפסט מועמד לחברות בארגון ITCB – קבוצת AB</h2></div>
-${C.manifest.map((q, i) => `<label class="q">${i + 1}. ${E(q)} ${req}<textarea id="m${i + 1}" rows="4" maxlength="4000"></textarea></label>`).join('')}
-<fieldset class="q"><legend>6. האם יש לך תעודת הסמכה של ISTQB? ${req}</legend><label class="tick"><input type="radio" name="cert" value="yes"><span>כן</span></label><label class="tick"><input type="radio" name="cert" value="no"><span>לא</span></label>
+${[1, 2, 3, 4, 5].map((i) => `<label class="q">${i}. ${lab('m' + i)}<textarea id="m${i}" rows="4" maxlength="4000"></textarea></label>`).join('')}
+<fieldset class="q"><legend>6. ${lab('cert')}</legend><label class="tick"><input type="radio" name="cert" value="yes"><span>כן</span></label><label class="tick"><input type="radio" name="cert" value="no"><span>לא</span></label>
 <label id="certBox" hidden>איזה? ${req}<input id="certWhich" maxlength="200" placeholder="למשל CTFL, CTAL-TM"></label></fieldset></div>
 <div class="card"><div class="sec"><h2>לחברים חדשים ב-AB</h2></div>
-${group('heard', 'מהיכן שמעת על ITCB', C.heard, 'מקור שלא נמצא ברשימה (אחר)')}
-<label class="q">שם ממליץ החבר/ה ב-AB או ב-EB ${req}<input id="recommender" maxlength="80"></label>
-<label class="q">השקעת זמן שבועית לפעילות הארגון ${req}<select id="hours"><option value="">בחירה</option>${C.hours.map((x) => `<option>${E(x)}</option>`).join('')}</select></label>
-<label class="q">נא לצרף קובץ קו"ח (בפורמט PDF או WORD) ${req}<input id="cv" type="file" accept=".pdf,.doc,.docx"></label><p class="note">עד 4MB</p>
-${tree('wantItcb', 'תחומי התנדבות רצויים מבחינתך ב-ITCB', 'פעילות נוספת שאינה רשומה (לא חובה)').replace('<fieldset', '<fieldset data-want')}
-${group('wantIstqb', 'פעילויות רצויות מבחינתך ב-ISTQB', [...C.istqb, C.noIstqb])}</div>
+${group('heard', C.heard, 'מקור שלא נמצא ברשימה (אחר)')}
+<label class="q">${lab('recommender')}<input id="recommender" maxlength="80"></label>
+<label class="q">${lab('hours')}<select id="hours"><option value="">בחירה</option>${C.hours.map((x) => `<option>${E(x)}</option>`).join('')}</select></label>
+<label class="q">${lab('cv')}<input id="cv" type="file" accept=".pdf,.doc,.docx"></label><p class="note">עד 4MB</p>
+${tree('wantItcb', 'פעילות נוספת שאינה רשומה (לא חובה)').replace('<fieldset', '<fieldset data-want')}
+${group('wantIstqb', [...C.istqb, C.noIstqb])}</div>
 </div>
 
 <div id="s-renew" hidden>
 <div class="card"><div class="sec"><h2>למחדשי חברות ב-AB</h2><p class="note">השאלות מתייחסות לפעילות בתקופת החברות שחלפה מחידוש החברות האחרון</p></div>
-${tree('prevItcb', 'פעילויות קודמות ב-ITCB (מתקופת חידוש החברות האחרונה)', 'פעילות נוספת שאינה רשומה (אחר)')}
-${group('prevIstqb', 'פעילויות קודמות ב-ISTQB (מתקופת חידוש החברות האחרונה)', C.istqb)}
+${tree('prevItcb', 'פעילות נוספת שאינה רשומה (אחר)')}
+${group('prevIstqb', C.istqb)}
 <div id="wantSlot"></div>
-<label class="q">היכן לדעתך תוכל/י לתרום בארגון ITCB<textarea id="contribute" rows="3" maxlength="2000"></textarea></label></div>
+<label class="q">${lab('contribute')}<textarea id="contribute" rows="3" maxlength="2000"></textarea></label></div>
 </div>
 
-<div id="s-end" hidden><div class="card"><fieldset><legend>בתקופת חברותי, אני מתחייב/ת: ${req}</legend>
+<div id="s-end" hidden><div class="card"><fieldset><legend>${lab('commit')}</legend>
 <div class="commit"><ul>${C.commit.map((x) => `<li>${E(x)}</li>`).join('')}</ul></div>
 <label class="tick"><input type="checkbox" id="commit"><span>מאשר/ת</span></label></fieldset>
 <p class="bad" id="err" role="alert"></p><button class="go" id="send" style="width:100%;min-height:52px;font-size:18px">שליחת הטופס</button></div></div>

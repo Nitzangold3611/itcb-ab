@@ -1,23 +1,25 @@
 // One request as a readable page: used for the export file, the print view and the body of the email.
 import type { App, Fields } from "./store.mts";
-import { MANIFEST, heDate } from "./rules.mts";
+import { FIELDS, heDate, type Labels } from "./rules.mts";
 
 export const E = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
 export const KIND = { new: "מועמדות ראשונה", renew: "חידוש חברות" } as const;
 export const ST = { new: "חדשה", review: "בבדיקה", missing: "חסרים פרטים", approved: "אושרה", rejected: "נדחתה", cancelled: "בוטלה" } as const;
 const many = (a: string[], other: string, label = "אחר") => [...a, ...(other ? [label + ": " + other] : [])].join("\n") || "—";
 
-/** Question and answer pairs, in the order of the form. */
-export function rows(a: App): [string, [string, string][]][] {
-  const f: Fields = a.f, out: [string, [string, string][]][] = [];
-  out.push(["פרטים", [["שם", `${f.first} ${f.last}`], ["מקום עבודה נוכחי", f.work], ["תפקיד", f.role], ["דוא\"ל", f.email], ["טלפון נייד", f.phone], ["סוג הבקשה", KIND[a.kind]], ["שנת הצטרפות ל-AB", String(f.joinYear)]]]);
+const DEF: Labels = Object.fromEntries(Object.entries(FIELDS).map(([k, d]) => [k, { label: d.label, req: d.req }]));
+/** Question and answer pairs, in the order of the form, under the headings set in the settings. */
+export function rows(a: App, L: Labels = DEF): [string, [string, string][]][] {
+  const f: Fields = a.f, out: [string, [string, string][]][] = [], l = (k: string) => (L[k] ?? DEF[k]).label;
+  out.push(["פרטים", [["שם", `${f.first} ${f.last}`], [l("work"), f.work], [l("role"), f.role], [l("email"), f.email], [l("phone"), f.phone], [l("kind"), KIND[a.kind]], [l("joinYear"), f.joinYear ? String(f.joinYear) : "—"]]]);
+  const want: [string, string][] = [[l("wantItcb"), many(f.wantItcb, f.wantItcbOther)], [l("wantExtra"), many(f.wantExtra ?? [], "")]];
   if (a.kind === "new") {
-    if (f.m1 || f.cert) out.push(["מניפסט מועמד לחברות בארגון ITCB – קבוצת AB", [...MANIFEST.map((q, i): [string, string] => [`${i + 1}. ${q}`, f[("m" + (i + 1)) as "m1"]]), ["6. האם יש לך תעודת הסמכה של ISTQB?", f.cert === "yes" ? "כן: " + f.certWhich : "לא"]]]);
-    out.push(["לחברים חדשים ב-AB", [["מהיכן שמעת על ITCB", many(f.heard, f.heardOther)], ["שם ממליץ החבר/ה ב-AB או ב-EB", f.recommender], ["השקעת זמן שבועית לפעילות הארגון", f.hours], ["תחומי התנדבות רצויים ב-ITCB", many(f.wantItcb, f.wantItcbOther)], ["פעילויות אקסטרה", many(f.wantExtra ?? [], "")], ["פעילויות רצויות ב-ISTQB", many(f.wantIstqb, f.wantIstqbOther)]]]);
+    if (f.m1 || f.m2 || f.m3 || f.m4 || f.m5 || f.cert) out.push(["מניפסט מועמד לחברות בארגון ITCB – קבוצת AB", [...(["m1", "m2", "m3", "m4", "m5"] as const).map((k, i): [string, string] => [`${i + 1}. ${l(k)}`, f[k] || "—"]), ["6. " + l("cert"), f.cert === "yes" ? "כן: " + f.certWhich : f.cert === "no" ? "לא" : "—"]]]);
+    out.push(["לחברים חדשים ב-AB", [[l("heard"), many(f.heard, f.heardOther)], [l("recommender"), f.recommender || "—"], [l("hours"), f.hours || "—"], ...want, [l("wantIstqb"), many(f.wantIstqb, f.wantIstqbOther)]]]);
   } else {
-    out.push(["למחדשי חברות ב-AB", [["פעילויות קודמות ב-ITCB (מתקופת חידוש החברות האחרונה)", many(f.prevItcb, f.prevItcbOther)], ["פעילויות קודמות ב-ISTQB (מתקופת חידוש החברות האחרונה)", many(f.prevIstqb, f.prevIstqbOther)], ["תחומי התנדבות רצויים ב-ITCB", many(f.wantItcb, f.wantItcbOther)], ["פעילויות אקסטרה", many(f.wantExtra ?? [], "")], ["היכן לדעתך תוכל/י לתרום בארגון ITCB", f.contribute || "—"]]]);
+    out.push(["למחדשי חברות ב-AB", [[l("prevItcb"), many(f.prevItcb, f.prevItcbOther)], [l("prevIstqb"), many(f.prevIstqb, f.prevIstqbOther)], ...want, [l("contribute"), f.contribute || "—"]]]);
   }
-  out.push(["התחייבות", [["בתקופת חברותי, אני מתחייב/ת", f.commit ? "מאשר/ת" : "לא אושר"]]]);
+  out.push(["התחייבות", [[l("commit"), f.commit ? "מאשר/ת" : "לא אושר"]]]);
   if (a.files.length) out.push(["קבצים מצורפים", a.files.map((x): [string, string] => [x.label, x.url ?? x.name])]);
   return out;
 }
@@ -32,11 +34,11 @@ export function reviewHtml(a: App) {
     (r.when || r.recs.length ? `<dt>שלב 2 – ראיון בזום${r.when ? " (" + E(heDate(r.when.slice(0, 10))) + (r.when.slice(11) ? " " + E(r.when.slice(11)) : "") + ")" : ""}</dt><dd>${E(r.recs.map((x) => `${x.who}: ${x.text}`).join("\n") || "—")}</dd>` : "") +
     (r.s3 ? `<dt>שלב 3 – הצבעת ה-Executive Board (${E(r.s3.by)})</dt><dd>${E(r.s3.text)}</dd>` : "") + `</dl>`;
 }
-export function appBody(a: App, note = "") {
+export function appBody(a: App, note = "", L?: Labels) {
   return `<h1>${E(a.f.first)} ${E(a.f.last)} – ${KIND[a.kind]}</h1><p class="s">${a.kind === "new" ? "טופס מועמדות ל-AB" : "טופס חידוש חברות ב-AB"} (Advisory Board) · הוגש ב-${E(heDate(a.created))} · סטטוס: ${ST[a.st]}</p>${note ? `<div class="n">${E(note)}</div>` : ""}` +
-    rows(a).map(([h, r]) => `<h2>${E(h)}</h2><dl>${r.map(([q, v]) => `<dt>${E(q)}</dt><dd>${E(v)}</dd>`).join("")}</dl>`).join("");
+    rows(a, L).map(([h, r]) => `<h2>${E(h)}</h2><dl>${r.map(([q, v]) => `<dt>${E(q)}</dt><dd>${E(v)}</dd>`).join("")}</dl>`).join("");
 }
-export const appPage = (a: App, o: { logo?: string; script?: boolean; note?: string; internal?: boolean } = {}) =>
-  `<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${E(a.f.first)} ${E(a.f.last)} – ${KIND[a.kind]}</title><style>${CSS}</style></head><body><main>${o.logo ? `<img src="${E(o.logo)}" alt="ITCB AB">` : ""}${appBody(a, o.note)}${o.internal ? reviewHtml(a) : ""}</main>${o.script ? '<script src="/assets/print.js"></script>' : ""}</body></html>`;
+export const appPage = (a: App, o: { logo?: string; script?: boolean; note?: string; internal?: boolean; labels?: Labels } = {}) =>
+  `<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${E(a.f.first)} ${E(a.f.last)} – ${KIND[a.kind]}</title><style>${CSS}</style></head><body><main>${o.logo ? `<img src="${E(o.logo)}" alt="ITCB AB">` : ""}${appBody(a, o.note, o.labels)}${o.internal ? reviewHtml(a) : ""}</main>${o.script ? '<script src="/assets/print.js"></script>' : ""}</body></html>`;
 /** Email body: the same content, right-to-left, with styles that mail apps keep. */
 export const mailWrap = (inner: string) => `<div dir="rtl" style="font:16px/1.55 Arial,Helvetica,sans-serif;color:#151936;text-align:right;max-width:680px"><style>${CSS.replace(/body\{[^}]*\}/, "")}</style>${inner}<p style="color:#4a4f6e;font-size:13px;margin-top:28px;border-top:1px solid #e0e3ef;padding-top:10px">ITCB – קבוצת AB (Advisory Board)</p></div>`;

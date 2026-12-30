@@ -66,7 +66,7 @@ async function approve(a: App, who: string): Promise<Vol> {
 const DECISION: Partial<Record<AppStatus, (a: App, note: string) => [string, string]>> = {
   approved: (a, n) => [a.kind === "new" ? "מועמדותך ל-AB של ITCB אושרה" : "חידוש החברות שלך ב-AB אושר", `<p>שלום ${E(a.f.first)},</p><p>${a.kind === "new" ? "שמחים לבשר שמועמדותך לקבוצת ה-AB (Advisory Board) של ITCB אושרה. ברוכים הבאים!" : "חידוש החברות שלך בקבוצת ה-AB של ITCB אושר. תודה על המשך הפעילות!"}</p>${n ? `<div class="n">${E(n)}</div>` : ""}`],
   rejected: (a, n) => ["עדכון לגבי פנייתך ל-AB של ITCB", `<p>שלום ${E(a.f.first)},</p><p>תודה על פנייתך לקבוצת ה-AB של ITCB. לצערנו לא נוכל לאשר את הבקשה בשלב זה.</p>${n ? `<div class="n">${E(n)}</div>` : ""}`],
-  missing: (a, n) => ["חסרים פרטים בטופס המועמדות ל-AB של ITCB", `<p>שלום ${E(a.f.first)},</p><p>כדי להמשיך לטפל בבקשה שלך חסרים לנו כמה פרטים. אפשר להשיב למייל הזה.</p>${n ? `<div class="n">${E(n)}</div>` : ""}`],
+  missing: (a, n) => [a.kind === "new" ? "חסרים פרטים בטופס המועמדות ל-AB של ITCB" : "חסרים פרטים בטופס חידוש החברות ב-AB של ITCB", `<p>שלום ${E(a.f.first)},</p><p>כדי להמשיך לטפל בבקשה שלך חסרים לנו כמה פרטים. אפשר להשיב למייל הזה.</p>${n ? `<div class="n">${E(n)}</div>` : ""}`],
 };
 
 export default async function handler(req: Request, context: Context): Promise<Response> {
@@ -103,7 +103,7 @@ async function route(req: Request, context: Context): Promise<Response> {
     if (b.website) return json({ ok: true }, 201); // hidden field: only bots fill it
     if (!cfg.open) return err("הטופס סגור כרגע להגשות", 403);
     const kind = b.kind === "renew" ? "renew" : b.kind === "new" ? "new" : null;
-    if (!kind) return err("צריך לבחור: מועמדות ראשונה או חידוש חברות");
+    if (!kind) return err("צריך לבחור את סוג הבקשה: הצטרפות או חידוש חברות");
     const f = appFields(b, kind, cfg); if (typeof f === "string") return err(f);
     const linked = b.r ? await byLink(b.r) : null;
     let cv = null;
@@ -114,7 +114,7 @@ async function route(req: Request, context: Context): Promise<Response> {
     const a: App = { id: randomUUID(), kind, st: "new", created: Date.now(), f, files: cv ? [await saveFile(cv, "קורות חיים")] : [], log: [{ t: Date.now(), who: `${f.first} ${f.last}`, a: "הבקשה הוגשה" }], ...(linked ? { volId: linked.id } : {}) };
     await put("app/" + a.id, a);
     // Emails never block the request: the form is already saved.
-    await send({ to: [f.email], subject: "קיבלנו את טופס המועמדות שלך ל-AB של ITCB", html: mailWrap(`<p>שלום ${E(f.first)},</p><p>תודה! הטופס שלך (${KIND[kind]}) התקבל ונמצא בבדיקה. נעדכן אותך במייל כשתתקבל החלטה.</p>`) });
+    await send({ to: [f.email], subject: kind === "new" ? "קיבלנו את טופס המועמדות שלך ל-AB של ITCB" : "קיבלנו את טופס חידוש החברות שלך ב-AB של ITCB", html: mailWrap(`<p>שלום ${E(f.first)},</p><p>תודה! הטופס שלך (${KIND[kind]}) התקבל ונמצא בבדיקה. נעדכן אותך במייל כשתתקבל החלטה.</p>`) });
     const to = cfg.notify.length ? cfg.notify : [cleanEmail(Netlify.env.get("ADMIN_EMAIL"))].filter(Boolean);
     await send({ to, subject: `בקשה חדשה ל-AB: ${f.first} ${f.last} (${KIND[kind]})`, replyTo: f.email, html: mailWrap(appBody(a) + `<p><a href="${E(url.origin)}/admin">לטיפול בבקשה באזור הניהול</a></p>`), files: await filesOf(a.files) });
     return json({ ok: true }, 201);

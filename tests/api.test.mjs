@@ -66,7 +66,7 @@ test("sending a request by email carries the details and the attached files, and
 });
 test("renewal: asks for previous activities, and approval of a member without a card opens one from the join year", async () => {
   assert.match((await call("POST", "apply", RENEW({ prevItcb: [] }))).d.error, /פעילות קודמת/);
-  const a = await apply(RENEW()); assert.equal(a.files.length, 0); assert.equal(a.f.m1, "");
+  MAIL.sent.length = 0; const a = await apply(RENEW()); assert.equal(a.files.length, 0); assert.equal(a.f.m1, ""); assert.match(MAIL.sent[0].subject, /טופס חידוש החברות/); assert.doesNotMatch(MAIL.sent[0].subject + MAIL.sent[1].htmlContent, /טופס מועמדות|טופס המועמדות/);
   const v = (await setSt(a.id, "approved")).d.vol, { today } = await all(); assert.equal(v.since, "2023-01-01"); assert.equal(v.until, `${+today.slice(0, 4) + 1}${today.slice(4)}`); assert.ok(v.events.some((e) => e.type === "renewed"));
 });
 test("manual card, personal renewal link, and renewal extends the same card by a year from its expiry", async () => {

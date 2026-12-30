@@ -10,7 +10,7 @@ const many = (a: string[], other: string, label = "אחר") => [...a, ...(other 
 /** Question and answer pairs, in the order of the form. */
 export function rows(a: App): [string, [string, string][]][] {
   const f: Fields = a.f, out: [string, [string, string][]][] = [];
-  out.push(["פרטים", [["שם", `${f.first} ${f.last}`], ["מקום עבודה נוכחי", f.work], ["תפקיד", f.role], ["דוא\"ל", f.email], ["טלפון נייד", f.phone], ["מועמדות AB", KIND[a.kind]], ["שנת הצטרפות ל-AB", String(f.joinYear)]]]);
+  out.push(["פרטים", [["שם", `${f.first} ${f.last}`], ["מקום עבודה נוכחי", f.work], ["תפקיד", f.role], ["דוא\"ל", f.email], ["טלפון נייד", f.phone], ["סוג הבקשה", KIND[a.kind]], ["שנת הצטרפות ל-AB", String(f.joinYear)]]]);
   if (a.kind === "new") {
     if (f.m1 || f.cert) out.push(["מניפסט מועמד לחברות בארגון ITCB – קבוצת AB", [...MANIFEST.map((q, i): [string, string] => [`${i + 1}. ${q}`, f[("m" + (i + 1)) as "m1"]]), ["6. האם יש לך תעודת הסמכה של ISTQB?", f.cert === "yes" ? "כן: " + f.certWhich : "לא"]]]);
     out.push(["לחברים חדשים ב-AB", [["מהיכן שמעת על ITCB", many(f.heard, f.heardOther)], ["שם ממליץ החבר/ה ב-AB או ב-EB", f.recommender], ["השקעת זמן שבועית לפעילות הארגון", f.hours], ["תחומי התנדבות רצויים ב-ITCB", many(f.wantItcb, f.wantItcbOther)], ["פעילויות אקסטרה", many(f.wantExtra ?? [], "")], ["פעילויות רצויות ב-ISTQB", many(f.wantIstqb, f.wantIstqbOther)]]]);
@@ -33,7 +33,7 @@ export function reviewHtml(a: App) {
     (r.s3 ? `<dt>שלב 3 – הצבעת ה-Executive Board (${E(r.s3.by)})</dt><dd>${E(r.s3.text)}</dd>` : "") + `</dl>`;
 }
 export function appBody(a: App, note = "") {
-  return `<h1>${E(a.f.first)} ${E(a.f.last)} – ${KIND[a.kind]}</h1><p class="s">טופס מועמדות ל-AB (Advisory Board) · הוגש ב-${E(heDate(a.created))} · סטטוס: ${ST[a.st]}</p>${note ? `<div class="n">${E(note)}</div>` : ""}` +
+  return `<h1>${E(a.f.first)} ${E(a.f.last)} – ${KIND[a.kind]}</h1><p class="s">${a.kind === "new" ? "טופס מועמדות ל-AB" : "טופס חידוש חברות ב-AB"} (Advisory Board) · הוגש ב-${E(heDate(a.created))} · סטטוס: ${ST[a.st]}</p>${note ? `<div class="n">${E(note)}</div>` : ""}` +
     rows(a).map(([h, r]) => `<h2>${E(h)}</h2><dl>${r.map(([q, v]) => `<dt>${E(q)}</dt><dd>${E(v)}</dd>`).join("")}</dl>`).join("");
 }
 export const appPage = (a: App, o: { logo?: string; script?: boolean; note?: string; internal?: boolean } = {}) =>

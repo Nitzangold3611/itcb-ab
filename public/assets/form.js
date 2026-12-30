@@ -5,6 +5,8 @@ const app = $('app'), r = new URLSearchParams(location.search).get('r');
 const ticks = (name, list) => list.map((x) => `<label class="tick"><input type="checkbox" name="${name}" value="${E(x)}"><span>${E(x)}</span></label>`).join('');
 const group = (name, title, list, other = 'פעילות נוספת שאינה רשומה (אחר)') => `<fieldset class="q"><legend>${title} <span class="req">*</span></legend>${ticks(name, list)}<label class="note" style="margin-top:6px">${other}<input id="${name}Other" maxlength="300"></label></fieldset>`;
 const req = '<span class="req">*</span>';
+// The heading follows the kind of request: a member who renews is not a candidate.
+const TITLE = { '': 'טופס הצטרפות וחידוש חברות ב-AB (Advisory Board)', new: 'טופס מועמדות ל-AB (Advisory Board)', renew: 'טופס חידוש חברות ב-AB (Advisory Board)' };
 // Volunteering areas: ticking a category opens its sub-categories.
 const tree = (name, title, extra) => `<fieldset class="q tree" data-tree="${name}"><legend>${title} ${req}</legend><p class="note">בוחרים קטגוריה, ואז מסמנים בתוכה את התחומים המתאימים.</p>${C.cats.map((c, i) => `<div class="cat"><label class="tick"><input type="checkbox" data-cat="${i}" aria-expanded="false" aria-controls="${name}-c${i}"><span><b>${E(c.name)}</b></span></label><div class="sub" id="${name}-c${i}" hidden>${ticks(name, c.items)}</div></div>`).join('')}${C.extras.length ? `<div class="cat" style="background:var(--bg)"><p style="padding:8px 0 2px"><b>פעילויות אקסטרה</b> <span class="note">(לא חובה)</span></p>${ticks(name === 'wantItcb' ? 'wantExtra' : name, C.extras)}</div>` : ''}<label class="note" style="margin-top:10px">${extra}<input id="${name}Other" maxlength="300"></label></fieldset>`;
 
@@ -18,13 +20,13 @@ try {
 
 function draw(pre) {
   const y = new Date().getFullYear(), years = Array.from({ length: y - 2003 }, (_, i) => y - i);
-  app.innerHTML = `<h1>טופס מועמדות ל-AB (Advisory Board)</h1><p class="sub">${E(C.intro)}</p>
+  app.innerHTML = `<h1 id="title">${TITLE['']}</h1><p class="sub">${E(C.intro)}</p>
 <form id="f" novalidate style="margin-top:20px">
 <div class="card"><div class="fg">
 <label>שם פרטי ${req}<input id="first" required maxlength="40" autocomplete="given-name"></label><label>שם משפחה ${req}<input id="last" required maxlength="40" autocomplete="family-name"></label>
 <label>מקום עבודה נוכחי ${req}<input id="work" required maxlength="80" autocomplete="organization"></label><label>תפקיד ${req}<input id="role" required maxlength="80" autocomplete="organization-title"></label>
 <label>כתובת דוא"ל ${req}<input id="email" type="email" required dir="ltr" maxlength="120" autocomplete="email"></label><label>טלפון נייד ${req}<input id="phone" type="tel" required dir="ltr" maxlength="20" autocomplete="tel"></label>
-<label>מועמדות AB ${req}<select id="kind" required><option value="">בחירה</option><option value="new">מועמדות ראשונה</option><option value="renew">חידוש חברות</option></select></label>
+<label>סוג הבקשה ${req}<select id="kind" required><option value="">בחירה</option><option value="new">הצטרפות (מועמדות ראשונה)</option><option value="renew">חידוש חברות</option></select></label>
 <label>שנת הצטרפות ל-AB ${req}<select id="joinYear" required><option value="">בחירה</option>${years.map((x) => `<option>${x}</option>`).join('')}</select></label>
 <label class="hp" aria-hidden="true">אתר<input id="website" tabindex="-1" autocomplete="off"></label>
 </div></div>
@@ -57,7 +59,7 @@ ${group('prevIstqb', 'פעילויות קודמות ב-ISTQB (מתקופת חי�
 <p class="bad" id="err" role="alert"></p><button class="go" id="send" style="width:100%;min-height:52px;font-size:18px">שליחת הטופס</button></div></div>
 </form>`;
   const want = app.querySelector('[data-want]'), home = want.parentNode, next = want.nextSibling;
-  const show = () => { const k = $('kind').value; $('s-new').hidden = k !== 'new'; $('s-renew').hidden = k !== 'renew'; $('s-end').hidden = !k; if (k === 'renew') $('wantSlot').append(want); else home.insertBefore(want, next); };
+  const show = () => { const k = $('kind').value; $('title').textContent = TITLE[k]; document.title = TITLE[k] + ' | ITCB'; $('s-new').hidden = k !== 'new'; $('s-renew').hidden = k !== 'renew'; $('s-end').hidden = !k; if (k === 'renew') $('wantSlot').append(want); else home.insertBefore(want, next); };
   $('kind').onchange = show;
   app.querySelectorAll('[data-cat]').forEach((c) => (c.onchange = () => { const sub = c.closest('.cat').querySelector('.sub'); sub.hidden = !c.checked; c.setAttribute('aria-expanded', c.checked); if (!c.checked) sub.querySelectorAll('input').forEach((x) => (x.checked = false)); }));
   app.querySelectorAll('[name=cert]').forEach((x) => (x.onchange = () => ($('certBox').hidden = x.value !== 'yes' || !x.checked)));

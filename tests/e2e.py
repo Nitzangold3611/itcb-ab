@@ -15,12 +15,12 @@ try:
         def page(w, h=850):
             g = b.new_context(viewport={"width": w, "height": h}, locale="he-IL").new_page(); g.on("pageerror", lambda e: errs.append(str(e)))
             g.on("console", lambda m: errs.append(m.text) if m.type == "error" and "Security Policy" in m.text else None); return g
-        s = page(390); s.goto(U); expect(s.get_by_role("heading", name="טופס מועמדות ל-AB (Advisory Board)")).to_be_visible()
+        s = page(390); s.goto(U); expect(s.get_by_role("heading", name="טופס הצטרפות וחידוש חברות ב-AB (Advisory Board)")).to_be_visible()
         expect(s.locator("#s-new")).to_be_hidden(); expect(s.locator("#send")).to_be_hidden(); s.screenshot(path=f"{OUT}/m-form-start.png", full_page=True)
         for k, v in {"first": "ואסים", "last": "ח'טיב <b>", "work": "2bnmedia", "role": "Founder & CEO", "email": "candidate@example.com", "phone": "052-0000000"}.items(): s.fill("#" + k, v)
-        s.select_option("#joinYear", "2026"); s.select_option("#kind", "renew"); expect(s.locator("#s-renew")).to_be_visible(); expect(s.locator("#s-new")).to_be_hidden()
+        s.select_option("#joinYear", "2026"); s.select_option("#kind", "renew"); expect(s.locator("#title")).to_have_text("טופס חידוש חברות ב-AB (Advisory Board)"); expect(s.locator("#s-renew")).to_be_visible(); expect(s.locator("#s-new")).to_be_hidden()
         expect(s.locator("#s-renew [data-tree=wantItcb]")).to_be_visible(); expect(s.locator("#s-renew [name=prevItcb]").first).to_be_hidden(); s.check("#s-renew [data-tree=prevItcb] [data-cat='1']"); expect(s.locator("#s-renew [name=prevItcb][value='תרגום מילון מונחים']")).to_be_visible(); expect(s.locator("#s-renew [name=prevItcb][value='שיווק']")).to_be_hidden(); s.uncheck("#s-renew [data-tree=prevItcb] [data-cat='1']"); step("renewal path shows previous and desired activities")
-        s.select_option("#kind", "new"); expect(s.locator("#s-new h2").first).to_have_text("מניפסט מועמד לחברות בארגון ITCB – קבוצת AB"); expect(s.locator("[name=prevItcb]").first).to_be_hidden(); expect(s.locator("#s-new [data-tree=wantItcb]")).to_be_visible(); expect(s.locator("#s-new [name=wantItcb]").first).to_be_hidden()
+        s.select_option("#kind", "new"); expect(s.locator("#title")).to_have_text("טופס מועמדות ל-AB (Advisory Board)"); expect(s.locator("#s-new h2").first).to_have_text("מניפסט מועמד לחברות בארגון ITCB – קבוצת AB"); expect(s.locator("[name=prevItcb]").first).to_be_hidden(); expect(s.locator("#s-new [data-tree=wantItcb]")).to_be_visible(); expect(s.locator("#s-new [name=wantItcb]").first).to_be_hidden()
         s.click("#send"); expect(s.locator("#err")).to_contain_text("מניפסט"); step("new path opens with the manifest and validates")
         for i in range(1, 6): s.fill(f"#m{i}", f"תשובה {i}")
         s.check("[name=cert][value=yes]"); s.fill("#certWhich", "CTFL"); s.check("[name=heard][value='מכר']"); s.fill("#recommender", "ניצן גולדנברג"); s.select_option("#hours", "שעתיים בשבוע")

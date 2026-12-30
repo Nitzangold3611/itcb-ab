@@ -7,8 +7,7 @@ const EV = { joined: 'הצטרפות', applied: 'טופס', renewed: 'חידוש
 const MANIFEST = ['רקע על המועמד/ת', '"אני מאמין" – עמדות על מקצוע הבדיקות בארץ ובעולם', 'דברים שהיית מעוניינ/ת לשפר ביחס למקצוע ו/או ITCB', 'מדוע אהיה המועמד/ת המתאימ/ה לתפקיד?', 'מה הן תוכניותיי בארגון במידה ואתקבל?'];
 const REC = { yes: 'ממליץ/ה לקבל', no: 'לא ממליץ/ה לקבל', more: 'נדרש בירור נוסף' };
 /** Where a request to join stands in its three approval steps. */
-function stageOf(a) { const r = a.review || { recs: [], votes: {} }, names = [...new Set([...(D.config.eb || []), ...Object.keys(r.votes)])], yes = names.filter((n) => r.votes[n] === 'yes').length, no = names.filter((n) => r.votes[n] === 'no').length;
-  const d1 = !!r.s1, d2 = r.recs.length > 0, d3 = names.length > 0 && yes + no === names.length; return { r, names, yes, no, wait: names.length - yes - no, d1, d2, d3, now: !d1 ? 1 : !d2 ? 2 : !d3 ? 3 : 4 }; }
+function stageOf(a) { const r = a.review || { recs: [] }, d1 = !!r.s1, d2 = r.recs.length > 0, d3 = !!r.s3; return { r, d1, d2, d3, now: !d1 ? 1 : !d2 ? 2 : !d3 ? 3 : 4 }; }
 const STAGE = ['', 'שלב 1: משוב מנהל/ת', 'שלב 2: ראיון בזום', 'שלב 3: הצבעת ה-EB', 'ממתינה להחלטה סופית'];
 let me, D = { apps: [], vols: [], config: {}, mail: false, today: '' }, tab = 'apps', filter = 'open', vfilter = 'all', q = '';
 
@@ -78,9 +77,9 @@ ${sent.length ? `<p class="note">${sent.map((l) => E(l.a) + ' · ' + heTime(l.t)
 ${open_ ? `<div class="inline" style="grid-template-columns:minmax(0,1fr)"><label>שליחת הבקשה במייל למראיינים (כתובות מופרדות בפסיק)<input id="mTo" dir="ltr" placeholder="name@itcb.org.il, name2@itcb.org.il"></label><label>הערה אישית (לא חובה)<textarea id="mNote" rows="2"></textarea></label><p class="note">יישלחו פרטי הבקשה${a.files.length ? ' והקבצים המצורפים' : ''}. המשוב משלב 1 לא נשלח.</p><div class="acts"><button class="sm go" data-do="send" ${D.mail ? '' : 'disabled'}>שליחה</button></div></div>
 <div class="inline"><label>מועד הראיון<input id="w2" type="datetime-local" value="${E(r.when || '')}"></label><button data-do="when">שמירת המועד</button></div>` : r.when ? `<p class="note">מועד הראיון: ${heDate(r.when.slice(0, 10))} ${E(r.when.slice(11))}</p>` : ''}
 <p style="margin-top:12px"><b>המלצות המראיינים (${r.recs.length})</b></p>${r.recs.map((x) => `<div class="rec"><b>${E(x.who)}</b>${open_ ? ` <button class="x" style="all:unset;cursor:pointer;color:var(--bad);font-size:14px;text-decoration:underline;margin-inline-start:8px" data-delrec="${x.id}">מחיקה</button>` : ''}<br><span style="white-space:pre-wrap">${E(x.text)}</span></div>`).join('') || '<p class="note">עוד לא נרשמו המלצות.</p>'}
-${open_ ? `<div class="inline"><label>שם המראיין/ת<input id="rw" maxlength="60" list="ebList"><datalist id="ebList">${(D.config.eb || []).map((n) => `<option value="${E(n)}">`).join('')}</datalist></label><label style="grid-column:span 2">ההמלצה<textarea id="rt" rows="2" maxlength="2000"></textarea></label><button class="go" data-do="addRec">הוספת המלצה</button></div>` : ''}</div>
-<div class="step ${cls(3, false)}" id="st3"><h4>שלב 3 – הצבעת חברי ה-Executive Board</h4>
-${S.names.length ? `<p class="note"><b>${S.yes} אישרו · ${S.no} לא אישרו${S.wait ? ` · ${S.wait} טרם הצביעו` : ''}</b></p><div class="votes">${S.names.map((n, i) => `<div class="vote"><span>${E(n)}</span>${open_ ? `<span class="seg" role="radiogroup" aria-label="${E(n)}">${[['yes', 'אישר/ה', 'y'], ['no', 'לא אישר/ה', 'n'], ['', 'טרם', '']].map(([v, t, c]) => `<label class="${c}"><input type="radio" name="v${i}" value="${v}" data-vote="${E(n)}" ${(r.votes[n] || '') === v ? 'checked' : ''}><span>${t}</span></label>`).join('')}</span>` : `<span class="pill ${r.votes[n] === 'yes' ? 'approved' : r.votes[n] === 'no' ? 'missing' : ''}">${r.votes[n] === 'yes' ? 'אישר/ה' : r.votes[n] === 'no' ? 'לא אישר/ה' : 'טרם הצביע/ה'}</span>`}</div>`).join('')}</div>${open_ ? '<div class="acts" style="margin-top:10px"><button class="go" data-do="votes">שמירת ההצבעה</button></div>' : ''}` : '<p class="warnbox">עוד לא הוגדרו חברי ה-EB. מוסיפים את השמות בלשונית "הגדרות" ← "חברי ה-Executive Board", והם יופיעו כאן להצבעה.</p>'}</div>
+${open_ ? `<div class="inline"><label>שם המראיין/ת<input id="rw" maxlength="60"></label><label style="grid-column:span 2">ההמלצה<textarea id="rt" rows="2" maxlength="2000"></textarea></label><button class="go" data-do="addRec">הוספת המלצה</button></div>` : ''}</div>
+<div class="step ${cls(3, false)}" id="st3"><h4>שלב 3 – הצבעת חברי ה-Executive Board</h4>${r.s3 ? `<p class="note">נשמר ${heTime(r.s3.at)} · ${E(r.s3.by)}</p>` : ''}
+${open_ ? `<label>סיכום ההצבעה<textarea id="f3" rows="3" maxlength="4000">${E(r.s3?.text || '')}</textarea></label><div class="acts" style="margin-top:10px"><button class="go" data-do="s3">שמירה</button></div>` : r.s3 ? `<p style="white-space:pre-wrap">${E(r.s3.text)}</p>` : '<p class="note">לא נרשם סיכום.</p>'}</div>
 ${open_ ? `<div class="step ${S.now === 4 ? 'now' : ''}"><h4>החלטה סופית</h4><label>הערה (תישלח למועמד/ת אם מסמנים שליחת מייל)<input id="fn" maxlength="2000"></label><label class="tick"><input type="checkbox" id="fnf" ${D.mail ? 'checked' : 'disabled'}><span>לשלוח מייל למועמד/ת</span></label><div class="acts"><button class="go" style="background:var(--ok);border-color:var(--ok)" data-do="final" data-st="approved">אושר</button><button class="danger" data-do="final" data-st="rejected">לא אושר</button></div></div>` : ''}</div>`;
   open(`<div class="head"><div><h2 id="dt">${E(f.first)} ${E(f.last)}</h2><p class="note">${KIND[a.kind]} · הוגשה ${heTime(a.created)}</p></div><span class="pill ${a.st}">${ST[a.st]}</span></div>
 ${!D.mail ? '<p class="warnbox">שליחת מיילים עוד לא מחוברת, לכן מיילים לא יישלחו מהמערכת.</p>' : ''}
@@ -111,7 +110,7 @@ ${isNew ? `<div class="blk"><h3>מניפסט</h3>${dl([...MANIFEST.map((m, i) =>
     if (k === 's1') await rv({ s1: { text: $('f1').value, rec: $('r1').value } }, 'המשוב נשמר');
     if (k === 'when') await rv({ when: $('w2').value }, 'מועד הראיון נשמר');
     if (k === 'addRec') await rv({ addRec: { who: $('rw').value, text: $('rt').value } }, 'ההמלצה נוספה', ['rw', 'rt']);
-    if (k === 'votes') await rv({ votes: Object.fromEntries([...dlg.querySelectorAll('[data-vote]:checked')].map((x) => [x.dataset.vote, x.value])) }, 'ההצבעה נשמרה');
+    if (k === 's3') await rv({ s3: { text: $('f3').value } }, 'סיכום ההצבעה נשמר');
     if (k === 'final' && armed(b)) { const s = b.dataset.st, r2 = await api(`admin/apps/${id}/status`, 'POST', { st: s, note: $('fn').value, notify: $('fnf').checked }); put(r2); toast(r2.warn || (s === 'approved' ? 'הבקשה אושרה ונפתח כרטיס מתנדב' : 'הבקשה סומנה "לא אושר"')); }
     if (k === 'note') { put(await api(`admin/apps/${id}/note`, 'POST', { note: $('note').value })); }
     if (k === 'del' && armed(b)) { await api('admin/apps/' + id, 'DELETE'); D.apps = D.apps.filter((x) => x.id !== id); dlg.close(); draw(); toast('הבקשה נמחקה'); }
@@ -247,7 +246,6 @@ function drawSettings() {
   const c = D.config;
   $('view').innerHTML = `<form id="sf"><div class="card"><h2>הטופס</h2><label class="tick q"><input type="checkbox" id="s_open" ${c.open ? 'checked' : ''}><span>הטופס פתוח להגשות</span></label>
 <label class="q">טקסט הפתיחה בטופס<textarea id="s_intro" rows="3" maxlength="1000">${E(c.intro)}</textarea></label>
-<label class="q">חברי ה-Executive Board (שורה לכל שם). מופיעים בשלב ההצבעה של כל בקשת הצטרפות<textarea id="s_eb" rows="${Math.max(3, (c.eb || []).length + 1)}">${E((c.eb || []).join('\n'))}</textarea></label>
 <label class="q">מייל להתראה על בקשה חדשה (שורה לכל כתובת)<textarea id="s_notify" rows="2" dir="ltr">${E(c.notify.join('\n'))}</textarea></label><p class="note">${D.mail ? 'בלי כתובת, ההתראה נשלחת למנהל הראשי.' : 'שליחת מיילים עוד לא מחוברת. צריך להגדיר BREVO_API_KEY או RESEND_API_KEY ב-Netlify.'}</p></div>
 <div class="card"><h2>תחומי התנדבות ב-ITCB</h2><p class="sub">שם קטגוריה בשורה משלה, ומתחתיה תת-קטגוריות, כל אחת בשורה שמתחילה במקף. בטופס, סימון קטגוריה פותח את התת-קטגוריות שלה. הרשימה משמשת גם ל"פעילויות קודמות" וגם ל"תחומים רצויים".</p>
 <label class="q">קטגוריות ותת-קטגוריות<textarea id="s_cats" rows="${Math.min(26, c.cats.reduce((n, x) => n + x.items.length + 2, 0))}">${E(c.cats.map((x) => x.name + '\n' + x.items.map((i) => '- ' + i).join('\n')).join('\n\n'))}</textarea></label></div>
@@ -255,7 +253,7 @@ function drawSettings() {
 <p class="bad" role="alert"></p><button class="go">שמירת ההגדרות</button></div></form>`;
   $('sf').onsubmit = async (e) => { e.preventDefault(); const L = (k) => $('s_' + k).value.split('\n').map((x) => x.trim()).filter(Boolean);
     const cats = []; for (const l of $('s_cats').value.split('\n').map((x) => x.trim()).filter(Boolean)) { if (/^[-–•*]/.test(l)) { if (!cats.length) return ($('sf').querySelector('.bad').textContent = 'תת-קטגוריה צריכה לבוא אחרי שורה עם שם קטגוריה'); cats.at(-1).items.push(l.replace(/^[-–•*]\s*/, '')); } else cats.push({ name: l, items: [] }); }
-    try { D.config = (await api('admin/config', 'PUT', { cats, eb: L('eb'), open: $('s_open').checked, intro: $('s_intro').value, notify: L('notify'), ...Object.fromEntries(LISTS.map(([k]) => [k, L(k)])) })).config; toast('ההגדרות נשמרו'); $('sf').querySelector('.bad').textContent = ''; } catch (x) { $('sf').querySelector('.bad').textContent = x.message; } };
+    try { D.config = (await api('admin/config', 'PUT', { cats, open: $('s_open').checked, intro: $('s_intro').value, notify: L('notify'), ...Object.fromEntries(LISTS.map(([k]) => [k, L(k)])) })).config; toast('ההגדרות נשמרו'); $('sf').querySelector('.bad').textContent = ''; } catch (x) { $('sf').querySelector('.bad').textContent = x.message; } };
 }
 
 // ---------- managers ----------

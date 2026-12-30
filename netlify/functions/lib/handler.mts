@@ -1,9 +1,9 @@
 import type { Context } from "@netlify/functions";
 import { randomUUID, createHmac, timingSafeEqual } from "node:crypto";
-import { useContext, get, put, putNew, del, list, putBytes, getBytes, type App, type AppStatus, type Vol, type User, type FileRef, type Review, type Ev, type EventType, type Doc } from "./store.mts";
+import { useContext, get, put, putNew, del, list, putBytes, getBytes, type App, type AppStatus, type Vol, type User, type FileRef, type Ev, type EventType, type Doc } from "./store.mts";
 import { hashPw, checkPw, tempPw, cleanPw, cleanEmail, sessionCookie, clearCookie, whoIs, ensureAdmin, isLocked, miss, forgive, envReset, primeReset, sessionKey } from "./auth.mts";
 import { config, saveConfig, appFields, readFile, MANIFEST, NO_ISTQB, EMAIL, today, isDate, plusYear, heDate } from "./rules.mts";
-import { appPage, appBody, mailWrap, E, KIND, ST, REC, tally } from "./render.mts";
+import { appPage, appBody, mailWrap, E, KIND, ST, REC } from "./render.mts";
 import { send, mailReady } from "./mail.mts";
 import { zip } from "./zip.mts";
 
@@ -41,7 +41,7 @@ async function filesOf(refs: FileRef[]) {
 const logoUrl = (origin: string) => origin + "/assets/itcb-logo.png";
 
 /** Approval: a first request opens a card, a renewal extends the existing one by a year. */
-async function approve(a: App, who: string, eb: string[] = []): Promise<Vol> {
+async function approve(a: App, who: string): Promise<Vol> {
   const f = a.f, now = today();
   let v = a.volId ? await get<Vol>("vol/" + a.volId) : null;
   v ??= (await list<Vol>("vol/")).find((x) => x.email === f.email) ?? null;
@@ -49,8 +49,7 @@ async function approve(a: App, who: string, eb: string[] = []): Promise<Vol> {
   if (!v) {
     const since = a.kind === "new" ? now : `${f.joinYear}-01-01`;
     v = { id: randomUUID(), first: f.first, last: f.last, email: f.email, phone: f.phone, work: f.work, role: f.role, since, until: plusYear(now), inactive: false, hours: f.hours, recommender: f.recommender, wantItcb: [], wantIstqb: [], cert: "", manifest: [], notes: "", events: [], docs: [], created: Date.now() };
-    const t = tally(a.review, eb), vote = t.yes + t.no ? ` הצבעת ה-EB: ${t.yes} אישרו, ${t.no} לא אישרו.` : "";
-    if (a.kind === "new") v.events.push(ev("joined", "הצטרף/ה ל-AB", who, now, { note: `הבקשה אושרה.${vote} החברות בתוקף עד ${heDate(v.until)}` }));
+    if (a.kind === "new") v.events.push(ev("joined", "הצטרף/ה ל-AB", who, now, { note: `הבקשה אושרה${a.review?.s3 ? " אחרי הצבעת ה-EB" : ""}. החברות בתוקף עד ${heDate(v.until)}` }));
     else v.events.push(ev("joined", "חבר/ה ב-AB משנת " + f.joinYear, who, since, { note: "לפי שנת ההצטרפות שבטופס. אפשר לעדכן את התאריך המדויק בכרטיס" }), ev("renewed", "חידוש חברות", who, now, { note: "בתוקף עד " + heDate(v.until) }));
   } else {
     v.until = plusYear(v.until > now ? v.until : now); v.inactive = false;
@@ -95,7 +94,7 @@ async function route(req: Request, context: Context): Promise<Response> {
   const cfg = await config();
 
   // ---------- public ----------
-  if (is("GET", "form")) { const { notify, docCats, eb, ...pub } = cfg; return json({ ...pub, manifest: MANIFEST, noIstqb: NO_ISTQB }); }
+  if (is("GET", "form")) { const { notify, docCats, ...pub } = cfg; return json({ ...pub, manifest: MANIFEST, noIstqb: NO_ISTQB }); }
   if (is("GET", "renew")) {
     const v = await byLink(url.searchParams.get("r"));
     return v ? json({ first: v.first, last: v.last, work: v.work, role: v.role, email: v.email, phone: v.phone, joinYear: +v.since.slice(0, 4), until: v.until }) : err("הקישור לא תקין. אפשר למלא את הטופס הרגיל", 404);
@@ -174,7 +173,7 @@ async function route(req: Request, context: Context): Promise<Response> {
       if (a.st === "approved") return err("הבקשה כבר אושרה ונוצר ממנה כרטיס. שינויים עושים בכרטיס המתנדב", 409);
       if (st === a.st) return err("הבקשה כבר בסטטוס הזה. הרשימה התעדכנה", 409);
       let vol: Vol | null = null;
-      if (st === "approved") vol = await approve(a, me.name, cfg.eb);
+      if (st === "approved") vol = await approve(a, me.name);
       a.st = st; a.log.push({ t: Date.now(), who: me.name, a: "סטטוס: " + ST[st], ...(note ? { note } : {}) });
       await put("app/" + a.id, a);
       let warn: string | null = null;
@@ -186,7 +185,7 @@ async function route(req: Request, context: Context): Promise<Response> {
     if (is("POST", "admin", "apps", "*", "review")) {
       if (a.kind !== "new") return err("תהליך האישור בשלבים הוא לבקשות הצטרפות בלבד", 409);
       if (!OPEN.includes(a.st)) return err("הבקשה כבר נסגרה. אי אפשר לשנות את שלבי האישור", 409);
-      const r = (a.review ??= { recs: [], votes: {} }), log = (what: string) => a.log.push({ t: Date.now(), who: me.name, a: what });
+      const r = (a.review ??= { recs: [] }), log = (what: string) => a.log.push({ t: Date.now(), who: me.name, a: what });
       if (b.s1) {
         const text = txt(b.s1.text, 4000), rec = Object.hasOwn(REC, b.s1.rec) ? b.s1.rec : "";
         if (!text && !rec) return err("צריך לכתוב משוב או לבחור המלצה");
@@ -202,10 +201,10 @@ async function route(req: Request, context: Context): Promise<Response> {
       } else if (b.delRec) {
         const x = r.recs.find((y) => y.id === b.delRec); if (!x) return err("ההמלצה לא נמצאה", 404);
         r.recs = r.recs.filter((y) => y !== x); log("שלב 2: נמחקה ההמלצה של " + x.who);
-      } else if (b.votes && typeof b.votes === "object") {
-        const names = new Set([...cfg.eb, ...Object.keys(r.votes)]), next: Review["votes"] = {};
-        for (const n of names) { const v = b.votes[n] ?? r.votes[n]; if (v === "yes" || v === "no") next[n] = v; }
-        r.votes = next; const t = tally(r, cfg.eb); log(`שלב 3: הצבעת ה-EB עודכנה (${t.yes} אישרו, ${t.no} לא אישרו${t.wait ? `, ${t.wait} טרם הצביעו` : ""})`);
+      } else if (b.s3) {
+        const text = txt(b.s3.text, 4000);
+        if (!text) return err("צריך לכתוב את סיכום ההצבעה");
+        r.s3 = { text, by: me.name, at: Date.now() }; log("שלב 3: נשמר סיכום הצבעת ה-EB");
       } else return err("לא נשלח מה לשמור");
       if (a.st === "new") a.st = "review";
       await put("app/" + a.id, a); return json({ app: a });
@@ -223,10 +222,10 @@ async function route(req: Request, context: Context): Promise<Response> {
       a.log.push({ t: Date.now(), who: me.name, a: `נשלחה במייל אל ${to.join(", ")}${files.length ? ` (עם ${files.length === 1 ? "קובץ מצורף" : files.length + " קבצים מצורפים"})` : ""}`, ...(note ? { note } : {}) });
       await put("app/" + a.id, a); return json({ app: a });
     }
-    if (is("GET", "admin", "apps", "*", "print")) return new Response(appPage(a, { logo: "/assets/itcb-logo.png", script: true, eb: cfg.eb }), { headers: { "content-type": "text/html;charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; img-src 'self'" } });
+    if (is("GET", "admin", "apps", "*", "print")) return new Response(appPage(a, { logo: "/assets/itcb-logo.png", script: true, internal: true }), { headers: { "content-type": "text/html;charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; img-src 'self'" } });
     if (is("GET", "admin", "apps", "*", "export")) {
       const name = `${a.f.first} ${a.f.last} - ${KIND[a.kind]}`.replace(/[\\/:*?"<>|]/g, "_");
-      const z = zip([{ name: "פרטי הבקשה.html", bytes: new TextEncoder().encode(appPage(a, { eb: cfg.eb })) }, ...(await filesOf(a.files))]);
+      const z = zip([{ name: "פרטי הבקשה.html", bytes: new TextEncoder().encode(appPage(a, { internal: true })) }, ...(await filesOf(a.files))]);
       return new Response(z as BodyInit, { headers: { "content-type": "application/zip", "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name)}.zip`, "cache-control": "no-store" } });
     }
     if (is("DELETE", "admin", "apps", "*")) {

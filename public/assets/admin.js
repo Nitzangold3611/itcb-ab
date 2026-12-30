@@ -10,7 +10,7 @@ let me, D = { apps: [], vols: [], config: {}, mail: false, today: '' }, tab = 'a
 const plus = (d, days) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + days); return x.toISOString().slice(0, 10); };
 /** Membership state of a card, from its dates. */
 const vst = (v) => (v.inactive ? ['off', 'לא פעיל'] : v.until < D.today ? ['expired', 'פג תוקף'] : v.until <= plus(D.today, 30) ? ['soon', 'לחידוש בקרוב'] : ['active', 'פעיל']);
-const many = (a, o) => [...(a || []), ...(o ? ['אחר: ' + o] : [])].join('\n') || '—';
+const many = (a, o, l = 'אחר') => [...(a || []), ...(o ? [l + ': ' + o] : [])].join('\n') || '—';
 const dl = (rows) => `<dl>${rows.filter(Boolean).map(([a, b]) => `<dt>${E(a)}</dt><dd><bdi>${E(b || '—')}</bdi></dd>`).join('')}</dl>`;
 const fileLink = (f) => f.url ? `<a href="${E(f.url)}" target="_blank" rel="noopener">פתיחה ב-Google Drive</a>` : `<a href="/api/admin/file/${E(f.id)}" download>${E(f.name)}</a> <span class="note">(${Math.max(1, Math.round(f.size / 1024))}KB)</span>`;
 const say = (e) => toast(e.message);
@@ -70,7 +70,7 @@ ${!D.mail ? '<p class="warnbox">שליחת מיילים עוד לא מחוברת
 ${done ? '' : `<div class="blk"><h3>שינוי סטטוס</h3><div class="inline"><label>סטטוס חדש<select id="st">${next.map((s) => `<option value="${s}">${ST[s]}${s === 'approved' ? (a.volId || D.vols.some((v) => v.email === f.email) ? ' (מעדכן את הכרטיס הקיים)' : ' (פותח כרטיס מתנדב)') : ''}</option>`).join('')}</select></label><label style="grid-column:span 2">הערה<input id="stNote" maxlength="2000"></label><label class="tick" id="nfBox"><input type="checkbox" id="nf" ${D.mail ? 'checked' : 'disabled'}><span>לשלוח מייל למועמד/ת</span></label><button class="go" data-do="status">עדכון</button></div></div>`}
 <div class="blk"><h3>פרטים</h3>${dl([['מקום עבודה נוכחי', f.work], ['תפקיד', f.role], ['דוא"ל', f.email], ['טלפון נייד', f.phone], ['שנת הצטרפות ל-AB', f.joinYear], isNew && ['ממליץ', f.recommender], isNew && ['השקעת זמן שבועית', f.hours], isNew && ['מהיכן שמע/ה על ITCB', many(f.heard, f.heardOther)]])}</div>
 ${isNew ? `<div class="blk"><h3>מניפסט</h3>${dl([...MANIFEST.map((m, i) => [`${i + 1}. ${m}`, f['m' + (i + 1)]]), ['6. תעודת הסמכה של ISTQB', f.cert === 'yes' ? 'כן: ' + f.certWhich : 'לא']])}</div>` : ''}
-<div class="blk"><h3>פעילויות</h3>${dl([!isNew && ['קודמות ב-ITCB', many(f.prevItcb, f.prevItcbOther)], !isNew && ['קודמות ב-ISTQB', many(f.prevIstqb, f.prevIstqbOther)], ['רצויות ב-ITCB', many(f.wantItcb, f.wantItcbOther)], isNew && ['רצויות ב-ISTQB', many(f.wantIstqb, f.wantIstqbOther)], !isNew && ['היכן לתרום', f.contribute], ['התחייבות', f.commit ? 'מאשר/ת' : 'לא אושר']])}</div>
+<div class="blk"><h3>פעילויות</h3>${dl([!isNew && ['קודמות ב-ITCB', many(f.prevItcb, f.prevItcbOther)], !isNew && ['קודמות ב-ISTQB', many(f.prevIstqb, f.prevIstqbOther)], ['רצויות ב-ITCB', many(f.wantItcb, f.wantItcbOther, 'פעילויות אקסטרה')], isNew && ['רצויות ב-ISTQB', many(f.wantIstqb, f.wantIstqbOther)], !isNew && ['היכן לתרום', f.contribute], ['התחייבות', f.commit ? 'מאשר/ת' : 'לא אושר']])}</div>
 <div class="blk"><h3>קבצים מצורפים</h3>${a.files.length ? a.files.map((x) => `<div class="doc"><div><b>${E(x.label)}</b><br>${fileLink(x)}</div></div>`).join('') : '<p class="note">לא צורפו קבצים.</p>'}</div>
 <div class="blk"><h3>היסטוריית הבקשה</h3><ul class="tl">${[...a.log].reverse().map((l) => `<li><time>${heTime(l.t)} · ${E(l.who)}</time><b>${E(l.a)}</b>${l.note ? `<small>${E(l.note)}</small>` : ''}</li>`).join('')}</ul>
 <div class="inline"><label style="grid-column:span 2">הערה פנימית<input id="note" maxlength="2000"></label><button data-do="note">הוספת הערה</button></div></div>
@@ -212,16 +212,19 @@ function importer() {
 }
 
 // ---------- settings ----------
-const LISTS = [['hours', 'השקעת זמן שבועית'], ['heard', 'מהיכן שמעת על ITCB'], ['wantItcb', 'פעילויות רצויות ב-ITCB (למחדשים ולחדשים)'], ['prevItcb', 'פעילויות קודמות ב-ITCB (למחדשים בלבד)'], ['istqb', 'פעילויות ב-ISTQB'], ['commit', 'סעיפי ההתחייבות'], ['docCats', 'סוגי מסמכים בכרטיס']];
+const LISTS = [['hours', 'השקעת זמן שבועית'], ['heard', 'מהיכן שמעת על ITCB'], ['istqb', 'פעילויות ב-ISTQB'], ['commit', 'סעיפי ההתחייבות'], ['docCats', 'סוגי מסמכים בכרטיס']];
 function drawSettings() {
   const c = D.config;
   $('view').innerHTML = `<form id="sf"><div class="card"><h2>הטופס</h2><label class="tick q"><input type="checkbox" id="s_open" ${c.open ? 'checked' : ''}><span>הטופס פתוח להגשות</span></label>
 <label class="q">טקסט הפתיחה בטופס<textarea id="s_intro" rows="3" maxlength="1000">${E(c.intro)}</textarea></label>
 <label class="q">מייל להתראה על בקשה חדשה (שורה לכל כתובת)<textarea id="s_notify" rows="2" dir="ltr">${E(c.notify.join('\n'))}</textarea></label><p class="note">${D.mail ? 'בלי כתובת, ההתראה נשלחת למנהל הראשי.' : 'שליחת מיילים עוד לא מחוברת. צריך להגדיר BREVO_API_KEY או RESEND_API_KEY ב-Netlify.'}</p></div>
+<div class="card"><h2>תחומי התנדבות ב-ITCB</h2><p class="sub">שם קטגוריה בשורה משלה, ומתחתיה תת-קטגוריות, כל אחת בשורה שמתחילה במקף. בטופס, סימון קטגוריה פותח את התת-קטגוריות שלה. הרשימה משמשת גם ל"פעילויות קודמות" וגם ל"תחומים רצויים".</p>
+<label class="q">קטגוריות ותת-קטגוריות<textarea id="s_cats" rows="${Math.min(26, c.cats.reduce((n, x) => n + x.items.length + 2, 0))}">${E(c.cats.map((x) => x.name + '\n' + x.items.map((i) => '- ' + i).join('\n')).join('\n\n'))}</textarea></label></div>
 <div class="card"><h2>רשימות הבחירה</h2><p class="sub">שורה לכל אפשרות. השינוי מופיע מיד בטופס.</p>${LISTS.map(([k, t]) => `<label class="q">${t}<textarea id="s_${k}" rows="${Math.min(10, c[k].length + 1)}">${E(c[k].join('\n'))}</textarea></label>`).join('')}
 <p class="bad" role="alert"></p><button class="go">שמירת ההגדרות</button></div></form>`;
   $('sf').onsubmit = async (e) => { e.preventDefault(); const L = (k) => $('s_' + k).value.split('\n').map((x) => x.trim()).filter(Boolean);
-    try { D.config = (await api('admin/config', 'PUT', { open: $('s_open').checked, intro: $('s_intro').value, notify: L('notify'), ...Object.fromEntries(LISTS.map(([k]) => [k, L(k)])) })).config; toast('ההגדרות נשמרו'); $('sf').querySelector('.bad').textContent = ''; } catch (x) { $('sf').querySelector('.bad').textContent = x.message; } };
+    const cats = []; for (const l of $('s_cats').value.split('\n').map((x) => x.trim()).filter(Boolean)) { if (/^[-–•*]/.test(l)) { if (!cats.length) return ($('sf').querySelector('.bad').textContent = 'תת-קטגוריה צריכה לבוא אחרי שורה עם שם קטגוריה'); cats.at(-1).items.push(l.replace(/^[-–•*]\s*/, '')); } else cats.push({ name: l, items: [] }); }
+    try { D.config = (await api('admin/config', 'PUT', { cats, open: $('s_open').checked, intro: $('s_intro').value, notify: L('notify'), ...Object.fromEntries(LISTS.map(([k]) => [k, L(k)])) })).config; toast('ההגדרות נשמרו'); $('sf').querySelector('.bad').textContent = ''; } catch (x) { $('sf').querySelector('.bad').textContent = x.message; } };
 }
 
 // ---------- managers ----------

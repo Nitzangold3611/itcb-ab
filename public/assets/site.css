@@ -28,6 +28,7 @@ header .in{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px}
 fieldset{border:0;padding:0;margin:0}legend{font-weight:700;font-size:16.5px;padding:0;margin-bottom:6px}
 .q{margin-top:22px}.q:first-child{margin-top:0}
 .tick{display:flex;align-items:flex-start;gap:10px;padding:8px 0;font-weight:400;font-size:16.5px;cursor:pointer}.tick input{width:22px;min-height:22px;height:22px;margin:2px 0 0;accent-color:var(--navy);flex:none}
+.cat{border:1px solid var(--line);border-radius:10px;padding:2px 12px;margin-top:8px;background:#fff}.cat .sub{margin:0 0 6px;padding-inline-start:30px;border-top:1px dashed var(--line)}.cat .sub .tick{font-size:16px;padding:6px 0}
 .sec{border-inline-start:4px solid var(--or);padding-inline-start:12px;margin-bottom:16px}
 .commit{background:var(--pale);border-radius:10px;padding:14px 18px;margin:8px 0}.commit ul{margin:0;padding-inline-start:20px}
 .done{text-align:center;padding:40px 20px}.done svg{color:var(--ok)}

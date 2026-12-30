@@ -6,9 +6,12 @@ const ITCB = ["שיווק", "יצירת בחינות", "יצירת שאלות ל
 const ISTQB = ["סילבוס לרמה בסיסית", "סילבוס לרמה מתקדמת", "מומחה - ניהול", "מומחה - אוטומציה", "שיווק", "תהליכים", "בחינות", "מילון מונחים", "ביקורת - אודיט"];
 export const NO_ISTQB = "אין באפשרותי להתחייב כרגע על פעילות בארגון הבינלאומי";
 
+export interface Cat { name: string; items: string[] }
 export interface Config {
   intro: string; commit: string[]; hours: string[]; heard: string[];
-  prevItcb: string[]; wantItcb: string[]; istqb: string[]; docCats: string[];
+  cats: Cat[]; // ITCB volunteering areas: a category opens its sub-categories. Used for both "previous" and "desired".
+  prevItcb: string[]; wantItcb: string[]; // every sub-category, flat (worked out from cats)
+  istqb: string[]; docCats: string[];
   notify: string[]; open: boolean;
 }
 export const DEFAULTS: Config = {
@@ -16,22 +19,44 @@ export const DEFAULTS: Config = {
   commit: ["להשתתף בפגישות AB (לפחות ב-50% מהפגישות בכל שנה)", "להיות פעיל בארגון – למשל: על ידי היענות לקריאות של חברי ה-EB לפעילויות ספציפיות או יוזמה של פעילויות נוספות (בכפוף לאישור ה-EB)"],
   hours: ["שעה בשבוע", "שעתיים בשבוע", "ארבע שעות בשבוע"],
   heard: ["פרסום", "מקום עבודה", "מכר", "קיבלתי הזמנה"],
-  prevItcb: [...ITCB.filter((x) => x !== "יצירת שאלות לבחינה" && x !== "שמירה בבחינות"), "תרגום סילבוס הסמכה מאנגלית לעברית", "תרגום מבחני דוגמא מאנגלית לעברית", "תרגום מילון מונחים"],
-  wantItcb: ITCB, istqb: ISTQB,
+  cats: [
+    { name: "בחינות והסמכה", items: ["יצירת בחינות", "יצירת שאלות לבחינה", "שמירה בבחינות", "כתיבת שאלות לבחינת ההסמכה באנגלית", "כתיבת שאלות לבחינת ההסמכה בעברית", "סקירה של שאלות לבחינת ההסמכה באנגלית", "סקירה של תרגום שאלות לבחינת ההסמכה", "אקרדיטציה"] },
+    { name: "תרגום", items: ["תרגום סילבוס הסמכה מאנגלית לעברית", "תרגום מבחני דוגמא מאנגלית לעברית", "תרגום מילון מונחים"] },
+    { name: "קהילה ואירועים", items: ["שופט/ת בתחרות הבדיקות הישראלית ISTC", "מוביל פעילויות מיטאפים/וובינרים בקהילת הבודקים TESTIL", "סדנאות הכנה לראיונות עבודה לבוגרי קורסים"] },
+    { name: "תוכן, מדיה ושיווק", items: ["שיווק", "עורך/ת תוכן במגזין \"עולם הבדיקות\"", "הקלטה וקידום פודקאסטים", "הקלטה וקידום ערוץ הטיקטוק"] },
+    { name: "קשרי חוץ", items: ["השתתפות בוועדת מעסיקים/סילבוסים של משרד התעסוקה"] },
+  ],
+  prevItcb: [], wantItcb: [], istqb: ISTQB,
   docCats: ["קורות חיים", "מניפסט", "תעודה", "הסכם / התחייבות", "אחר"],
   notify: [], open: true,
 };
 export const MANIFEST = ["רקע על המועמד/ת", "\"אני מאמין\" – עמדות על מקצוע הבדיקות בארץ ובעולם", "דברים שהיית מעוניינ/ת לשפר ביחס למקצוע ו/או ITCB", "מדוע אהיה המועמד/ת המתאימ/ה לתפקיד?", "מה הן תוכניותיי בארגון במידה ואתקבל?"];
 
-export const config = async (): Promise<Config> => ({ ...DEFAULTS, ...((await get<Partial<Config>>("config/form")) ?? {}) });
+export async function config(): Promise<Config> {
+  const saved = (await get<Partial<Config>>("config/form")) ?? {}, c: Config = { ...DEFAULTS, ...saved };
+  if (!saved.cats) { // lists that were edited before categories existed: nothing is lost, the additions get a category of their own
+    const known = new Set(c.cats.flatMap((x) => x.items)), more = [...new Set([...(saved.wantItcb ?? []), ...(saved.prevItcb ?? [])])].filter((x) => !known.has(x));
+    if (more.length) c.cats = [...c.cats, { name: "פעילויות נוספות", items: more }];
+  }
+  c.wantItcb = c.prevItcb = [...new Set(c.cats.flatMap((x) => x.items))];
+  return c;
+}
+void ITCB;
 const lines = (v: unknown, max: number, len = 120) => (Array.isArray(v) ? [...new Set(v.map((x) => String(x ?? "").trim().slice(0, len)).filter(Boolean))].slice(0, max) : null);
 export async function saveConfig(b: any): Promise<string | null> {
   const c = await config(), next: Config = { ...c };
-  for (const k of ["commit", "hours", "heard", "prevItcb", "wantItcb", "istqb", "docCats"] as const) { if (b[k] === undefined) continue; const l = lines(b[k], 40, k === "commit" ? 300 : 120); if (!l || !l.length) return "רשימה לא יכולה להיות ריקה"; next[k] = l; }
+  if (b.cats !== undefined) {
+    const cats: Cat[] = (Array.isArray(b.cats) ? b.cats : []).map((x: any) => ({ name: String(x?.name ?? "").trim().slice(0, 80), items: lines(x?.items, 30) ?? [] })).filter((x: Cat) => x.name).slice(0, 20);
+    if (!cats.length) return "צריך לפחות קטגוריה אחת של תחומי התנדבות";
+    const empty = cats.find((x) => !x.items.length); if (empty) return `בקטגוריה "${empty.name}" אין תת-קטגוריות`;
+    if (new Set(cats.map((x) => x.name)).size !== cats.length) return "יש שתי קטגוריות עם אותו שם";
+    next.cats = cats;
+  }
+  for (const k of ["commit", "hours", "heard", "istqb", "docCats"] as const) { if (b[k] === undefined) continue; const l = lines(b[k], 40, k === "commit" ? 300 : 120); if (!l || !l.length) return "רשימה לא יכולה להיות ריקה"; next[k] = l; }
   if (b.notify !== undefined) { const l = lines(b.notify, 10); if (!l || l.some((e) => !EMAIL.test(e))) return "אחת מכתובות המייל להתראות לא תקינה"; next.notify = l.map((e) => e.toLowerCase()); }
   if (b.intro !== undefined) next.intro = String(b.intro).trim().slice(0, 1000);
   if (b.open !== undefined) next.open = !!b.open;
-  await put("config/form", next); return null;
+  const { wantItcb, prevItcb, ...keep } = next; await put("config/form", keep); return null;
 }
 
 const txt = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/[\u202a-\u202e\u2066-\u2069]/g, "").trim().slice(0, max) : "");
@@ -67,7 +92,7 @@ export function appFields(b: any, kind: "new" | "renew", c: Config): Fields | st
     e = need(f.recommender, "שם הממליץ") ?? need(f.hours, "השקעת זמן שבועית"); if (e) return e;
     if (!f.wantIstqb.length && !f.wantIstqbOther) return "צריך לסמן פעילות רצויה ב-ISTQB, או לסמן שאין באפשרותך להתחייב כרגע";
   }
-  if (!f.wantItcb.length && !f.wantItcbOther) return "צריך לסמן לפחות פעילות רצויה אחת ב-ITCB, או לכתוב ב\"אחר\"";
+  if (!f.wantItcb.length) return "צריך לבחור לפחות תחום התנדבות אחד ב-ITCB: קטגוריה, ובתוכה תת-קטגוריה";
   if (!f.commit) return "צריך לאשר את ההתחייבות";
   return f;
 }

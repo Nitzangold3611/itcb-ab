@@ -18,15 +18,15 @@ test("first login forces a new password", async () => {
   const p = await call("POST", "password", { current: ENV.ADMIN_PASSWORD, next: "Second-Pass-456" }, r.c); assert.equal(p.s, 200); admin = p.c;
   assert.equal((await call("GET", "me", null, r.c)).s, 401);
 });
-test("the public form data has the lists but not the notification addresses", async () => { const r = await call("GET", "form"); assert.equal(r.s, 200); assert.deepEqual(r.d.hours, ["שעה בשבוע", "שעתיים בשבוע", "ארבע שעות בשבוע"]); assert.equal(r.d.manifest.length, 5); assert.equal(r.d.notify, undefined); assert.ok(!r.d.prevItcb.includes("שמירה בבחינות")); assert.ok(r.d.prevItcb.includes("תרגום מילון מונחים")); });
+test("the public form data has the lists but not the notification addresses", async () => { const r = await call("GET", "form"); assert.equal(r.s, 200); assert.deepEqual(r.d.hours, ["שעה בשבוע", "שעתיים בשבוע", "ארבע שעות בשבוע"]); assert.equal(r.d.manifest.length, 5); assert.equal(r.d.notify, undefined); assert.equal(r.d.cats.length, 5); assert.equal(r.d.cats[1].name, "תרגום"); assert.ok(r.d.cats[0].items.includes("שמירה בבחינות")); assert.deepEqual(r.d.wantItcb, r.d.cats.flatMap((c) => c.items)); assert.ok(r.d.prevItcb.includes("תרגום מילון מונחים")); });
 test("a new candidate must answer the manifest, attach a CV and confirm", async () => {
-  for (const [o, re] of [[{ m3: "" }, /מניפסט/], [{ cv: undefined }, /קורות חיים/], [{ cv: { name: "a.exe", data: PDF } }, /סוג הקובץ/], [{ commit: false }, /התחייבות/], [{ cert: "yes", certWhich: "" }, /איזו/], [{ hours: "10 שעות" }, /השקעת זמן/], [{ email: "x" }, /דוא/], [{ wantItcb: ["לא ברשימה"] }, /פעילות רצויה/], [{ kind: "x" }, /לבחור/]]) { const r = await call("POST", "apply", NEW(o)); assert.equal(r.s, 400); assert.match(r.d.error, re); }
+  for (const [o, re] of [[{ m3: "" }, /מניפסט/], [{ cv: undefined }, /קורות חיים/], [{ cv: { name: "a.exe", data: PDF } }, /סוג הקובץ/], [{ commit: false }, /התחייבות/], [{ cert: "yes", certWhich: "" }, /איזו/], [{ hours: "10 שעות" }, /השקעת זמן/], [{ email: "x" }, /דוא/], [{ wantItcb: ["לא ברשימה"] }, /תחום התנדבות/], [{ wantItcb: [], wantItcbOther: "רק אקסטרה" }, /תחום התנדבות/], [{ kind: "x" }, /לבחור/]]) { const r = await call("POST", "apply", NEW(o)); assert.equal(r.s, 400); assert.match(r.d.error, re); }
   assert.equal((await all()).apps.length, 0);
 });
 test("a new request is saved with its CV, and both the candidate and the manager get an email", async () => {
-  MAIL.sent.length = 0; const b = NEW(), a = await apply(b);
-  assert.equal(a.st, "new"); assert.equal(a.kind, "new"); assert.equal(a.files[0].name, "קורות חיים.pdf"); assert.deepEqual(a.f.prevItcb, []);
-  assert.equal(MAIL.sent.length, 2); assert.equal(MAIL.sent[0].to[0].email, b.email); assert.equal(MAIL.sent[1].to[0].email, ENV.ADMIN_EMAIL); assert.equal(MAIL.sent[1].attachment[0].name, "קורות חיים.pdf"); assert.match(MAIL.sent[1].htmlContent, /אני מאמין/);
+  MAIL.sent.length = 0; const b = NEW({ wantItcbOther: "הרצאות בכנסים" }), a = await apply(b);
+  assert.equal(a.st, "new"); assert.equal(a.kind, "new"); assert.equal(a.f.wantItcbOther, "הרצאות בכנסים"); assert.equal(a.files[0].name, "קורות חיים.pdf"); assert.deepEqual(a.f.prevItcb, []);
+  assert.equal(MAIL.sent.length, 2); assert.equal(MAIL.sent[0].to[0].email, b.email); assert.equal(MAIL.sent[1].to[0].email, ENV.ADMIN_EMAIL); assert.equal(MAIL.sent[1].attachment[0].name, "קורות חיים.pdf"); assert.match(MAIL.sent[1].htmlContent, /אני מאמין/); assert.match(MAIL.sent[1].htmlContent, /פעילויות אקסטרה: הרצאות בכנסים/);
   const f = await call("GET", "admin/file/" + a.files[0].id, null, admin); assert.equal(f.s, 200); assert.equal(f.d.toString(), "%PDF-1.4 test"); assert.equal((await call("GET", "admin/file/" + a.files[0].id)).s, 401);
   assert.equal((await call("POST", "apply", NEW({ email: b.email }))).s, 409);
 });
@@ -101,7 +101,10 @@ test("import adds members and reports bad or repeated rows", async () => {
 });
 test("settings: lists can be edited and reach the form; a second manager can be added", async () => {
   assert.equal((await call("PUT", "admin/config", { hours: [] }, admin)).s, 400); assert.equal((await call("PUT", "admin/config", { notify: ["x"] }, admin)).s, 400);
-  assert.equal((await call("PUT", "admin/config", { notify: ["Karin@itcb.org.il"], wantItcb: ["שיווק", "פעילות חדשה"] }, admin)).s, 200); assert.ok((await call("GET", "form")).d.wantItcb.includes("פעילות חדשה"));
+  for (const [cats, re] of [[[], /לפחות קטגוריה/], [[{ name: "ריקה", items: [] }], /אין תת-קטגוריות/], [[{ name: "א", items: ["x"] }, { name: "א", items: ["y"] }], /אותו שם/]]) assert.match((await call("PUT", "admin/config", { cats }, admin)).d.error, re);
+  const cats = [{ name: "תוכן", items: ["שיווק", "פעילות חדשה"] }, { name: "בחינות", items: ["אקרדיטציה", "יצירת בחינות"] }];
+  assert.equal((await call("PUT", "admin/config", { notify: ["Karin@itcb.org.il"], cats }, admin)).s, 200); const fm = (await call("GET", "form")).d; assert.deepEqual(fm.cats, cats); assert.deepEqual(fm.wantItcb, ["שיווק", "פעילות חדשה", "אקרדיטציה", "יצירת בחינות"]);
+  assert.match((await call("POST", "apply", NEW({ wantItcb: ["שמירה בבחינות"] }))).d.error, /תחום התנדבות/);
   MAIL.sent.length = 0; await apply(NEW({ wantItcb: ["פעילות חדשה"] })); assert.equal(MAIL.sent[1].to[0].email, "karin@itcb.org.il");
   const u = await call("POST", "admin/users", { email: "karin@itcb.org.il", name: "קארין זלוף" }, admin); assert.equal(u.s, 201);
   const k = await call("POST", "login", { email: "karin@itcb.org.il", password: u.d.password }); assert.ok(k.d.user.mustChange);

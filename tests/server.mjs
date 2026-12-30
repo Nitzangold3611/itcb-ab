@@ -14,6 +14,13 @@ export async function start(port = 0, mail = true) {
   process.env.NETLIFY_BLOBS_CONTEXT = Buffer.from(JSON.stringify({ edgeURL, uncachedEdgeURL: edgeURL, token, siteID: "test" })).toString("base64");
   globalThis.Netlify = { env: { get: (k) => (k in ENV ? ENV[k] : process.env[k]) } };
   const { default: handler } = await import("./.build/handler.mjs"), store = await import("./.build/store.mjs");
+  // The tests use a fixed set of categories, so they do not depend on the real lists.
+  store.useContext("production"); if (!process.env.REAL_LISTS) await store.put("config/form", { extras: ["שופט/ת בתחרות", "עריכה במגזין"], cats: [
+    { name: "בחינות והסמכה", items: ["יצירת בחינות", "יצירת שאלות לבחינה", "שמירה בבחינות", "כתיבת שאלות לבחינת ההסמכה באנגלית", "כתיבת שאלות לבחינת ההסמכה בעברית", "סקירה של שאלות לבחינת ההסמכה באנגלית", "סקירה של תרגום שאלות לבחינת ההסמכה", "אקרדיטציה"] },
+    { name: "תרגום", items: ["תרגום סילבוס הסמכה מאנגלית לעברית", "תרגום מבחני דוגמא מאנגלית לעברית", "תרגום מילון מונחים"] },
+    { name: "קהילה ואירועים", items: ["שופט/ת בתחרות הבדיקות הישראלית ISTC", "מוביל פעילויות מיטאפים/וובינרים בקהילת הבודקים TESTIL", "סדנאות הכנה לראיונות עבודה לבוגרי קורסים"] },
+    { name: "תוכן, מדיה ושיווק", items: ["שיווק", "עורך/ת תוכן במגזין \"עולם הבדיקות\"", "הקלטה וקידום פודקאסטים", "הקלטה וקידום ערוץ הטיקטוק"] },
+    { name: "קשרי חוץ", items: ["השתתפות בוועדת מעסיקים/סילבוסים של משרד התעסוקה"] }] });
   const pub = path.resolve("public"), T = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png" };
   const csp = fs.readFileSync("netlify.toml", "utf8").match(/Content-Security-Policy = "(.*)"/)[1];
   const srv = http.createServer(async (q, r) => {

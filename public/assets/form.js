@@ -6,7 +6,7 @@ const ticks = (name, list) => list.map((x) => `<label class="tick"><input type="
 const group = (name, title, list, other = 'פעילות נוספת שאינה רשומה (אחר)') => `<fieldset class="q"><legend>${title} <span class="req">*</span></legend>${ticks(name, list)}<label class="note" style="margin-top:6px">${other}<input id="${name}Other" maxlength="300"></label></fieldset>`;
 const req = '<span class="req">*</span>';
 // Volunteering areas: ticking a category opens its sub-categories.
-const tree = (name, title, extra) => `<fieldset class="q tree" data-tree="${name}"><legend>${title} ${req}</legend><p class="note">בוחרים קטגוריה, ואז מסמנים בתוכה את התחומים המתאימים.</p>${C.cats.map((c, i) => `<div class="cat"><label class="tick"><input type="checkbox" data-cat="${i}" aria-expanded="false" aria-controls="${name}-c${i}"><span><b>${E(c.name)}</b></span></label><div class="sub" id="${name}-c${i}" hidden>${ticks(name, c.items)}</div></div>`).join('')}<label class="note" style="margin-top:10px">${extra}<input id="${name}Other" maxlength="300"></label></fieldset>`;
+const tree = (name, title, extra) => `<fieldset class="q tree" data-tree="${name}"><legend>${title} ${req}</legend><p class="note">בוחרים קטגוריה, ואז מסמנים בתוכה את התחומים המתאימים.</p>${C.cats.map((c, i) => `<div class="cat"><label class="tick"><input type="checkbox" data-cat="${i}" aria-expanded="false" aria-controls="${name}-c${i}"><span><b>${E(c.name)}</b></span></label><div class="sub" id="${name}-c${i}" hidden>${ticks(name, c.items)}</div></div>`).join('')}${C.extras.length ? `<div class="cat" style="background:var(--bg)"><p style="padding:8px 0 2px"><b>פעילויות אקסטרה</b> <span class="note">(לא חובה)</span></p>${ticks(name === 'wantItcb' ? 'wantExtra' : name, C.extras)}</div>` : ''}<label class="note" style="margin-top:10px">${extra}<input id="${name}Other" maxlength="300"></label></fieldset>`;
 
 let C;
 try {
@@ -39,7 +39,7 @@ ${group('heard', 'מהיכן שמעת על ITCB', C.heard, 'מקור שלא נמ
 <label class="q">שם ממליץ החבר/ה ב-AB או ב-EB ${req}<input id="recommender" maxlength="80"></label>
 <label class="q">השקעת זמן שבועית לפעילות הארגון ${req}<select id="hours"><option value="">בחירה</option>${C.hours.map((x) => `<option>${E(x)}</option>`).join('')}</select></label>
 <label class="q">נא לצרף קובץ קו"ח (בפורמט PDF או WORD) ${req}<input id="cv" type="file" accept=".pdf,.doc,.docx"></label><p class="note">עד 4MB</p>
-${tree('wantItcb', 'תחומי התנדבות רצויים מבחינתך ב-ITCB', 'פעילויות אקסטרה (לא חובה)').replace('<fieldset', '<fieldset data-want')}
+${tree('wantItcb', 'תחומי התנדבות רצויים מבחינתך ב-ITCB', 'פעילות נוספת שאינה רשומה (לא חובה)').replace('<fieldset', '<fieldset data-want')}
 ${group('wantIstqb', 'פעילויות רצויות מבחינתך ב-ISTQB', [...C.istqb, C.noIstqb])}</div>
 </div>
 
@@ -68,7 +68,7 @@ ${group('prevIstqb', 'פעילויות קודמות ב-ISTQB (מתקופת חי�
 const val = (i) => $(i).value.trim(), picked = (n) => [...document.querySelectorAll(`[name=${n}]:checked`)].map((x) => x.value);
 async function submit(e) {
   e.preventDefault(); const b = $('send'), err = $('err'); err.textContent = '';
-  const kind = val('kind'), body = { kind, r: r || undefined, website: val('website'), commit: $('commit').checked, joinYear: +val('joinYear'), wantItcb: picked('wantItcb'), wantItcbOther: val('wantItcbOther') };
+  const kind = val('kind'), body = { kind, r: r || undefined, website: val('website'), commit: $('commit').checked, joinYear: +val('joinYear'), wantItcb: picked('wantItcb'), wantExtra: picked('wantExtra'), wantItcbOther: val('wantItcbOther') };
   for (const k of ['first', 'last', 'work', 'role', 'email', 'phone']) body[k] = val(k);
   if (kind === 'new') Object.assign(body, Object.fromEntries(['m1', 'm2', 'm3', 'm4', 'm5', 'certWhich', 'recommender', 'hours', 'heardOther', 'wantIstqbOther'].map((k) => [k, val(k)])), { cert: picked('cert')[0] || '', heard: picked('heard'), wantIstqb: picked('wantIstqb') });
   else Object.assign(body, { prevItcb: picked('prevItcb'), prevItcbOther: val('prevItcbOther'), prevIstqb: picked('prevIstqb'), prevIstqbOther: val('prevIstqbOther'), contribute: val('contribute') });

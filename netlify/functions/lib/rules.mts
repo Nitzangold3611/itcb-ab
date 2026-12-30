@@ -10,7 +10,8 @@ export interface Cat { name: string; items: string[] }
 export interface Config {
   intro: string; commit: string[]; hours: string[]; heard: string[];
   cats: Cat[]; // ITCB volunteering areas: a category opens its sub-categories. Used for both "previous" and "desired".
-  prevItcb: string[]; wantItcb: string[]; // every sub-category, flat (worked out from cats)
+  extras: string[]; // optional extra activities, a list to tick
+  prevItcb: string[]; wantItcb: string[]; // every sub-category, flat (worked out from cats; "previous" also allows the extras)
   istqb: string[]; docCats: string[];
   notify: string[]; open: boolean;
 }
@@ -19,13 +20,17 @@ export const DEFAULTS: Config = {
   commit: ["להשתתף בפגישות AB (לפחות ב-50% מהפגישות בכל שנה)", "להיות פעיל בארגון – למשל: על ידי היענות לקריאות של חברי ה-EB לפעילויות ספציפיות או יוזמה של פעילויות נוספות (בכפוף לאישור ה-EB)"],
   hours: ["שעה בשבוע", "שעתיים בשבוע", "ארבע שעות בשבוע"],
   heard: ["פרסום", "מקום עבודה", "מכר", "קיבלתי הזמנה"],
+  // The areas and their wording are the manager's own list, as he entered it on the site (30.12.2026), grouped into categories.
   cats: [
-    { name: "בחינות והסמכה", items: ["יצירת בחינות", "יצירת שאלות לבחינה", "שמירה בבחינות", "כתיבת שאלות לבחינת ההסמכה באנגלית", "כתיבת שאלות לבחינת ההסמכה בעברית", "סקירה של שאלות לבחינת ההסמכה באנגלית", "סקירה של תרגום שאלות לבחינת ההסמכה", "אקרדיטציה"] },
-    { name: "תרגום", items: ["תרגום סילבוס הסמכה מאנגלית לעברית", "תרגום מבחני דוגמא מאנגלית לעברית", "תרגום מילון מונחים"] },
-    { name: "קהילה ואירועים", items: ["שופט/ת בתחרות הבדיקות הישראלית ISTC", "מוביל פעילויות מיטאפים/וובינרים בקהילת הבודקים TESTIL", "סדנאות הכנה לראיונות עבודה לבוגרי קורסים"] },
-    { name: "תוכן, מדיה ושיווק", items: ["שיווק", "עורך/ת תוכן במגזין \"עולם הבדיקות\"", "הקלטה וקידום פודקאסטים", "הקלטה וקידום ערוץ הטיקטוק"] },
-    { name: "קשרי חוץ", items: ["השתתפות בוועדת מעסיקים/סילבוסים של משרד התעסוקה"] },
+    { name: "הסמכה ואקרדיטציה", items: ["קידום בחינות הסמכה בחברות הייטק", "חבר/ה בצוות אקרדיטציה לחומרי לימוד", "שמירה בבחינות (לא למדריכים)"] },
+    { name: "בחינות ההסמכה", items: ["כתיבת שאלות לבחינות ההסמכה באנגלית", "כתיבת שאלות לבחינות ההסמכה בעברית", "סקירה של שאלות לבחינות ההסמכה באנגלית", "סקירה של שאלות לבחינות ההסמכה בעברית", "תרגום של שאלות לבחינות הסמכה לעברית", "סקירה של תרגום שאלות לבחינות ההסמכה בעברית"] },
+    { name: "בחינות דוגמא", items: ["כתיבת שאלות לבחינות דוגמא להסמכה באנגלית", "כתיבת שאלות לבחינות דוגמא להסמכה בעברית", "סקירה של שאלות לבחינות דוגמא להסמכה באנגלית", "סקירה של שאלות לבחינות דוגמא להסמכה בעברית", "תרגום של שאלות לבחינות דוגמא להסמכה לעברית", "סקירה של תרגום שאלות לבחינות דוגמא להסמכה בעברית"] },
+    { name: "סילבוסים", items: ["תרגום סילבוסים לעברית", "סקירת סילבוסים באנגלית (עבור ISTQB)", "סקירת סילבוסים בעברית"] },
+    { name: "מילון מונחים", items: ["תרגום מילון מונחים לעברית", "סקירת תרגום למילון מונחים לעברית"] },
+    { name: "תחרויות", items: ["חבר בצוות תחרות בדיקות - ISTC", "חבר בצוות תחרות בדיקות אוטומציה - ITAC"] },
   ],
+  // Optional activities: a list to tick, never required. The first line is the manager's own note, kept as he asked until he removes it.
+  extras: ["אקסטרא (כבונוס ולא כשדה חובה)", "שופט בתחרות הבדיקות -sutc", "שופט בתחרות בדיקות האוטומציה itac", "עורך במגזין ״עולם הבדיקות", "חבר בצוות הפודקאסט (מראיין, עורך פרק)"],
   prevItcb: [], wantItcb: [], istqb: ISTQB,
   docCats: ["קורות חיים", "מניפסט", "תעודה", "הסכם / התחייבות", "אחר"],
   notify: [], open: true,
@@ -33,12 +38,9 @@ export const DEFAULTS: Config = {
 export const MANIFEST = ["רקע על המועמד/ת", "\"אני מאמין\" – עמדות על מקצוע הבדיקות בארץ ובעולם", "דברים שהיית מעוניינ/ת לשפר ביחס למקצוע ו/או ITCB", "מדוע אהיה המועמד/ת המתאימ/ה לתפקיד?", "מה הן תוכניותיי בארגון במידה ואתקבל?"];
 
 export async function config(): Promise<Config> {
-  const saved = (await get<Partial<Config>>("config/form")) ?? {}, c: Config = { ...DEFAULTS, ...saved };
-  if (!saved.cats) { // lists that were edited before categories existed: nothing is lost, the additions get a category of their own
-    const known = new Set(c.cats.flatMap((x) => x.items)), more = [...new Set([...(saved.wantItcb ?? []), ...(saved.prevItcb ?? [])])].filter((x) => !known.has(x));
-    if (more.length) c.cats = [...c.cats, { name: "פעילויות נוספות", items: more }];
-  }
-  c.wantItcb = c.prevItcb = [...new Set(c.cats.flatMap((x) => x.items))];
+  // The flat activity lists that were saved before categories existed are not used any more: their content is in the default categories above.
+  const c: Config = { ...DEFAULTS, ...((await get<Partial<Config>>("config/form")) ?? {}) };
+  c.wantItcb = [...new Set(c.cats.flatMap((x) => x.items))]; c.prevItcb = [...new Set([...c.wantItcb, ...c.extras])];
   return c;
 }
 void ITCB;
@@ -52,6 +54,7 @@ export async function saveConfig(b: any): Promise<string | null> {
     if (new Set(cats.map((x) => x.name)).size !== cats.length) return "יש שתי קטגוריות עם אותו שם";
     next.cats = cats;
   }
+  if (b.extras !== undefined) { const l = lines(b.extras, 40); if (!l) return "רשימת פעילויות האקסטרה לא תקינה"; next.extras = l; }
   for (const k of ["commit", "hours", "heard", "istqb", "docCats"] as const) { if (b[k] === undefined) continue; const l = lines(b[k], 40, k === "commit" ? 300 : 120); if (!l || !l.length) return "רשימה לא יכולה להיות ריקה"; next[k] = l; }
   if (b.notify !== undefined) { const l = lines(b.notify, 10); if (!l || l.some((e) => !EMAIL.test(e))) return "אחת מכתובות המייל להתראות לא תקינה"; next.notify = l.map((e) => e.toLowerCase()); }
   if (b.intro !== undefined) next.intro = String(b.intro).trim().slice(0, 1000);
@@ -67,7 +70,7 @@ export function appFields(b: any, kind: "new" | "renew", c: Config): Fields | st
     first: txt(b.first, 40), last: txt(b.last, 40), work: txt(b.work, 80), role: txt(b.role, 80), email: txt(b.email, 120).toLowerCase(), phone: txt(b.phone, 20), joinYear: Number(b.joinYear),
     prevItcb: [], prevItcbOther: "", prevIstqb: [], prevIstqbOther: "", contribute: "",
     m1: "", m2: "", m3: "", m4: "", m5: "", cert: "", certWhich: "", heard: [], heardOther: "", recommender: "", hours: "",
-    wantItcb: picks(b.wantItcb, c.wantItcb), wantItcbOther: txt(b.wantItcbOther, 300), wantIstqb: [], wantIstqbOther: "", commit: b.commit === true,
+    wantItcb: picks(b.wantItcb, c.wantItcb), wantExtra: picks(b.wantExtra, c.extras), wantItcbOther: txt(b.wantItcbOther, 300), wantIstqb: [], wantIstqbOther: "", commit: b.commit === true,
   };
   const need = (v: string, what: string) => (v ? null : `חסר: ${what}`);
   const year = new Date().getFullYear();

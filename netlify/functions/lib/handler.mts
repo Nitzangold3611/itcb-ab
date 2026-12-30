@@ -57,7 +57,7 @@ async function approve(a: App, who: string): Promise<Vol> {
     v.events.push(ev("renewed", "חידוש חברות", who, now, { note: "בתוקף עד " + heDate(v.until) }));
   }
   v.events.push(ev("applied", `הוגש טופס (${KIND[a.kind]})`, `${f.first} ${f.last}`, new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jerusalem" }).format(a.created)));
-  v.wantItcb = [...f.wantItcb, ...(f.wantItcbOther ? [f.wantItcbOther] : [])];
+  v.wantItcb = [...f.wantItcb, ...(f.wantExtra ?? []), ...(f.wantItcbOther ? [f.wantItcbOther] : [])];
   if (a.kind === "new") { v.wantIstqb = [...f.wantIstqb, ...(f.wantIstqbOther ? [f.wantIstqbOther] : [])]; v.hours = f.hours; v.recommender = f.recommender; v.cert = f.cert === "yes" ? f.certWhich : "אין"; v.manifest = [f.m1, f.m2, f.m3, f.m4, f.m5]; }
   for (const d of docs) if (!v.docs.some((x) => x.id === d.id)) { v.docs.push(d); v.events.push(ev("doc", "מסמך נוסף: " + d.name, d.who)); }
   await put("vol/" + v.id, v); a.volId = v.id; return v;

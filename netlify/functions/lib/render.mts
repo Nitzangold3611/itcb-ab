@@ -13,9 +13,9 @@ export function rows(a: App): [string, [string, string][]][] {
   out.push(["פרטים", [["שם", `${f.first} ${f.last}`], ["מקום עבודה נוכחי", f.work], ["תפקיד", f.role], ["דוא\"ל", f.email], ["טלפון נייד", f.phone], ["מועמדות AB", KIND[a.kind]], ["שנת הצטרפות ל-AB", String(f.joinYear)]]]);
   if (a.kind === "new") {
     if (f.m1 || f.cert) out.push(["מניפסט מועמד לחברות בארגון ITCB – קבוצת AB", [...MANIFEST.map((q, i): [string, string] => [`${i + 1}. ${q}`, f[("m" + (i + 1)) as "m1"]]), ["6. האם יש לך תעודת הסמכה של ISTQB?", f.cert === "yes" ? "כן: " + f.certWhich : "לא"]]]);
-    out.push(["לחברים חדשים ב-AB", [["מהיכן שמעת על ITCB", many(f.heard, f.heardOther)], ["שם ממליץ החבר/ה ב-AB או ב-EB", f.recommender], ["השקעת זמן שבועית לפעילות הארגון", f.hours], ["תחומי התנדבות רצויים ב-ITCB", many(f.wantItcb, f.wantItcbOther, "פעילויות אקסטרה")], ["פעילויות רצויות ב-ISTQB", many(f.wantIstqb, f.wantIstqbOther)]]]);
+    out.push(["לחברים חדשים ב-AB", [["מהיכן שמעת על ITCB", many(f.heard, f.heardOther)], ["שם ממליץ החבר/ה ב-AB או ב-EB", f.recommender], ["השקעת זמן שבועית לפעילות הארגון", f.hours], ["תחומי התנדבות רצויים ב-ITCB", many(f.wantItcb, f.wantItcbOther)], ["פעילויות אקסטרה", many(f.wantExtra ?? [], "")], ["פעילויות רצויות ב-ISTQB", many(f.wantIstqb, f.wantIstqbOther)]]]);
   } else {
-    out.push(["למחדשי חברות ב-AB", [["פעילויות קודמות ב-ITCB (מתקופת חידוש החברות האחרונה)", many(f.prevItcb, f.prevItcbOther)], ["פעילויות קודמות ב-ISTQB (מתקופת חידוש החברות האחרונה)", many(f.prevIstqb, f.prevIstqbOther)], ["תחומי התנדבות רצויים ב-ITCB", many(f.wantItcb, f.wantItcbOther, "פעילויות אקסטרה")], ["היכן לדעתך תוכל/י לתרום בארגון ITCB", f.contribute || "—"]]]);
+    out.push(["למחדשי חברות ב-AB", [["פעילויות קודמות ב-ITCB (מתקופת חידוש החברות האחרונה)", many(f.prevItcb, f.prevItcbOther)], ["פעילויות קודמות ב-ISTQB (מתקופת חידוש החברות האחרונה)", many(f.prevIstqb, f.prevIstqbOther)], ["תחומי התנדבות רצויים ב-ITCB", many(f.wantItcb, f.wantItcbOther)], ["פעילויות אקסטרה", many(f.wantExtra ?? [], "")], ["היכן לדעתך תוכל/י לתרום בארגון ITCB", f.contribute || "—"]]]);
   }
   out.push(["התחייבות", [["בתקופת חברותי, אני מתחייב/ת", f.commit ? "מאשר/ת" : "לא אושר"]]]);
   if (a.files.length) out.push(["קבצים מצורפים", a.files.map((x): [string, string] => [x.label, x.url ?? x.name])]);

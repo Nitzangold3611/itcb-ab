@@ -8,6 +8,12 @@ const req = '<span class="req">*</span>';
 // Heading of a question as set in the settings, with a star when it must be answered.
 const lab = (k) => `${E(C.fields[k].label)}${C.fields[k].req ? ' ' + req : ''}`, opt = (k) => (C.fields[k].req ? '' : ' <span class="note">(לא חובה)</span>');
 // The heading follows the kind of request: a member who renews is not a candidate.
+// A question the manager added in the settings.
+const cust = (c) => { const L = `${E(c.label)}${c.req ? ' ' + req : ''}`, id = 'x_' + c.id, w = `data-who="${c.who}"`;
+  if (c.type === 'long') return `<label class="q" ${w}>${L}<textarea id="${id}" rows="3" maxlength="4000"></textarea></label>`;
+  if (c.type === 'select') return `<label class="q" ${w}>${L}<select id="${id}"><option value="">בחירה</option>${c.options.map((x) => `<option>${E(x)}</option>`).join('')}</select></label>`;
+  if (c.type === 'multi') return `<fieldset class="q" ${w}><legend>${L}</legend>${ticks(id, c.options)}</fieldset>`;
+  return `<label class="q" ${w}>${L}<input id="${id}" maxlength="300"></label>`; };
 const TITLE = { '': 'טופס הצטרפות וחידוש חברות ב-AB (Advisory Board)', new: 'טופס מועמדות ל-AB (Advisory Board)', renew: 'טופס חידוש חברות ב-AB (Advisory Board)' };
 // Volunteering areas: ticking a category opens its sub-categories.
 const tree = (name, extra) => `<fieldset class="q tree" data-tree="${name}"><legend>${lab(name)}</legend><p class="note">בוחרים קטגוריה, ואז מסמנים בתוכה את התחומים המתאימים.</p>${C.cats.map((c, i) => `<div class="cat"><label class="tick"><input type="checkbox" data-cat="${i}" aria-expanded="false" aria-controls="${name}-c${i}"><span><b>${E(c.name)}</b></span></label><div class="sub" id="${name}-c${i}" hidden>${ticks(name, c.items)}</div></div>`).join('')}${C.extras.length ? `<div class="cat" style="background:var(--bg)"><p style="padding:8px 0 2px"><b>${lab('wantExtra')}</b>${opt('wantExtra')}</p>${ticks(name === 'wantItcb' ? 'wantExtra' : name, C.extras)}</div>` : ''}<label class="note" style="margin-top:10px">${extra}<input id="${name}Other" maxlength="300"></label></fieldset>`;
@@ -35,8 +41,8 @@ function draw(pre) {
 
 <div id="s-new" hidden>
 <div class="card"><div class="sec"><h2>מניפסט מועמד לחברות בארגון ITCB – קבוצת AB</h2></div>
-${[1, 2, 3, 4, 5].map((i) => `<label class="q">${i}. ${lab('m' + i)}<textarea id="m${i}" rows="4" maxlength="4000"></textarea></label>`).join('')}
-<fieldset class="q"><legend>6. ${lab('cert')}</legend><label class="tick"><input type="radio" name="cert" value="yes"><span>כן</span></label><label class="tick"><input type="radio" name="cert" value="no"><span>לא</span></label>
+${[1, 2, 3, 4, 5].map((i) => `<label class="q"><span class="mq"></span>${lab('m' + i)}<textarea id="m${i}" rows="4" maxlength="4000"></textarea></label>`).join('')}
+<fieldset class="q"><legend><span class="mq"></span>${lab('cert')}</legend><label class="tick"><input type="radio" name="cert" value="yes"><span>כן</span></label><label class="tick"><input type="radio" name="cert" value="no"><span>לא</span></label>
 <label id="certBox" hidden>איזה? ${req}<input id="certWhich" maxlength="200" placeholder="למשל CTFL, CTAL-TM"></label></fieldset></div>
 <div class="card"><div class="sec"><h2>לחברים חדשים ב-AB</h2></div>
 ${group('heard', C.heard, 'מקור שלא נמצא ברשימה (אחר)')}
@@ -55,13 +61,20 @@ ${group('prevIstqb', C.istqb)}
 <label class="q">${lab('contribute')}<textarea id="contribute" rows="3" maxlength="2000"></textarea></label></div>
 </div>
 
+<div class="card" id="s-custom" hidden>${C.custom.map(cust).join('')}</div>
 <div id="s-end" hidden><div class="card"><fieldset><legend>${lab('commit')}</legend>
 <div class="commit"><ul>${C.commit.map((x) => `<li>${E(x)}</li>`).join('')}</ul></div>
 <label class="tick"><input type="checkbox" id="commit"><span>מאשר/ת</span></label></fieldset>
 <p class="bad" id="err" role="alert"></p><button class="go" id="send" style="width:100%;min-height:52px;font-size:18px">שליחת הטופס</button></div></div>
 </form>`;
-  const want = app.querySelector('[data-want]'), home = want.parentNode, next = want.nextSibling;
-  const show = () => { const k = $('kind').value; $('title').textContent = TITLE[k]; document.title = TITLE[k] + ' | ITCB'; $('s-new').hidden = k !== 'new'; $('s-renew').hidden = k !== 'renew'; $('s-end').hidden = !k; if (k === 'renew') $('wantSlot').append(want); else home.insertBefore(want, next); };
+  for (const [k, f] of Object.entries(C.fields)) { if (!f.off) continue;
+    const el = k === 'wantExtra' ? app.querySelector('[name=wantExtra]')?.closest('.cat') : k === 'wantItcb' || k === 'prevItcb' ? app.querySelector(`[data-tree=${k}]`) : k === 'commit' ? $('commit')?.closest('fieldset') : (app.querySelector(`[name=${k}]`) || $(k + 'Other'))?.closest('fieldset') || $(k)?.closest('label');
+    if (k === 'cv') el?.nextElementSibling?.remove(); el?.remove(); }
+  app.querySelectorAll('.mq').forEach((x, i) => (x.textContent = i + 1 + '. '));
+  for (const c of [...app.querySelectorAll('.card')]) if (!c.querySelector('input,textarea,select,button')) c.remove(); // a section with nothing left to answer
+  const want = app.querySelector('[data-want]') || document.createElement('i'), home = want.parentNode, next = want.nextSibling;
+  const show = () => { const k = $('kind').value; $('title').textContent = TITLE[k]; document.title = TITLE[k] + ' | ITCB'; $('s-new').hidden = k !== 'new'; $('s-renew').hidden = k !== 'renew'; $('s-end').hidden = !k; if (home) { if (k === 'renew') $('wantSlot').append(want); else home.insertBefore(want, next); }
+    let any = false; app.querySelectorAll('#s-custom [data-who]').forEach((x) => { x.hidden = !k || (x.dataset.who !== 'all' && x.dataset.who !== k); any ||= !x.hidden; }); if ($('s-custom')) $('s-custom').hidden = !any; };
   $('kind').onchange = show;
   app.querySelectorAll('[data-cat]').forEach((c) => (c.onchange = () => { const sub = c.closest('.cat').querySelector('.sub'); sub.hidden = !c.checked; c.setAttribute('aria-expanded', c.checked); if (!c.checked) sub.querySelectorAll('input').forEach((x) => (x.checked = false)); }));
   app.querySelectorAll('[name=cert]').forEach((x) => (x.onchange = () => ($('certBox').hidden = x.value !== 'yes' || !x.checked)));
@@ -69,15 +82,16 @@ ${group('prevIstqb', C.istqb)}
   $('f').onsubmit = submit;
 }
 
-const val = (i) => $(i).value.trim(), picked = (n) => [...document.querySelectorAll(`[name=${n}]:checked`)].map((x) => x.value);
+const val = (i) => ($(i)?.value ?? '').trim(), picked = (n) => [...document.querySelectorAll(`[name=${n}]:checked`)].map((x) => x.value);
 async function submit(e) {
   e.preventDefault(); const b = $('send'), err = $('err'); err.textContent = '';
-  const kind = val('kind'), body = { kind, r: r || undefined, website: val('website'), commit: $('commit').checked, joinYear: +val('joinYear'), wantItcb: picked('wantItcb'), wantExtra: picked('wantExtra'), wantItcbOther: val('wantItcbOther') };
+  const kind = val('kind'), body = { kind, r: r || undefined, website: val('website'), commit: $('commit')?.checked ?? false, joinYear: +val('joinYear'), wantItcb: picked('wantItcb'), wantExtra: picked('wantExtra'), wantItcbOther: val('wantItcbOther') };
   for (const k of ['first', 'last', 'work', 'role', 'email', 'phone']) body[k] = val(k);
   if (kind === 'new') Object.assign(body, Object.fromEntries(['m1', 'm2', 'm3', 'm4', 'm5', 'certWhich', 'recommender', 'hours', 'heardOther', 'wantIstqbOther'].map((k) => [k, val(k)])), { cert: picked('cert')[0] || '', heard: picked('heard'), wantIstqb: picked('wantIstqb') });
   else Object.assign(body, { prevItcb: picked('prevItcb'), prevItcbOther: val('prevItcbOther'), prevIstqb: picked('prevIstqb'), prevIstqbOther: val('prevIstqbOther'), contribute: val('contribute') });
   // a category that was opened but nothing was ticked inside it
   for (const t of document.querySelectorAll(kind === 'renew' ? '.tree' : '[data-tree=wantItcb]')) for (const c of t.querySelectorAll('[data-cat]:checked')) if (!c.closest('.cat').querySelector('.sub input:checked')) { err.textContent = `בקטגוריה "${c.closest('label').textContent.trim()}" לא נבחר אף תחום. צריך לסמן לפחות אחד, או לבטל את הקטגוריה`; c.closest('.cat').scrollIntoView({ block: 'center' }); return; }
+  body.x = Object.fromEntries(C.custom.filter((c) => c.who === 'all' || c.who === kind).map((c) => [c.id, c.type === 'multi' ? picked('x_' + c.id) : val('x_' + c.id)]));
   b.disabled = true; b.textContent = 'שולח…';
   try {
     if (kind === 'new') body.cv = (await fileOf($('cv'))) || undefined;

@@ -19,6 +19,7 @@ export function rows(a: App, L: Labels = DEF): [string, [string, string][]][] {
   } else {
     out.push(["למחדשי חברות ב-AB", [[l("prevItcb"), many(f.prevItcb, f.prevItcbOther)], [l("prevIstqb"), many(f.prevIstqb, f.prevIstqbOther)], ...want, [l("contribute"), f.contribute || "—"]]]);
   }
+  if (f.x?.length) out.push(["שאלות נוספות", f.x.map((q): [string, string] => [q.label, (Array.isArray(q.v) ? q.v.join("\n") : q.v) || "—"])]);
   out.push(["התחייבות", [[l("commit"), f.commit ? "מאשר/ת" : "לא אושר"]]]);
   if (a.files.length) out.push(["קבצים מצורפים", a.files.map((x): [string, string] => [x.label, x.url ?? x.name])]);
   return out;

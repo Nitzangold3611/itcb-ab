@@ -13,6 +13,7 @@ export interface Fields {
   m1: string; m2: string; m3: string; m4: string; m5: string; cert: "yes" | "no" | ""; certWhich: string;
   heard: string[]; heardOther: string; recommender: string; hours: string;
   wantItcb: string[]; wantExtra?: string[] /* optional extra activities; missing on older requests */; wantItcbOther: string; wantIstqb: string[]; wantIstqbOther: string; commit: boolean;
+  x?: { id: string; label: string; v: string | string[] }[]; // answers to questions the manager added, each kept with its heading at the time
 }
 /** The three approval steps of a request to join: manager feedback, Zoom interview, Executive Board vote (a free-text summary). */
 export interface Review { s1?: { text: string; rec: string; by: string; at: number }; when?: string; recs: { id: string; who: string; text: string; by: string; at: number }[]; s3?: { text: string; by: string; at: number } }

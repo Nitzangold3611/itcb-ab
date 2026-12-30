@@ -14,6 +14,7 @@ export interface Config {
   prevItcb: string[]; wantItcb: string[]; // every sub-category, flat (worked out from cats; "previous" also allows the extras)
   istqb: string[]; docCats: string[];
   fields: Labels; // heading and must/optional of every question, after the manager's changes
+  custom: Custom[];
   notify: string[]; open: boolean;
 }
 export const DEFAULTS: Config = {
@@ -34,7 +35,7 @@ export const DEFAULTS: Config = {
   extras: ["אקסטרא (כבונוס ולא כשדה חובה)", "שופט בתחרות הבדיקות -sutc", "שופט בתחרות בדיקות האוטומציה itac", "עורך במגזין ״עולם הבדיקות", "חבר בצוות הפודקאסט (מראיין, עורך פרק)"],
   prevItcb: [], wantItcb: [], istqb: ISTQB,
   docCats: ["קורות חיים", "מניפסט", "תעודה", "הסכם / התחייבות", "אחר"],
-  notify: [], open: true, fields: {},
+  notify: [], open: true, fields: {}, custom: [],
 };
 export const MANIFEST = ["רקע על המועמד/ת", "\"אני מאמין\" – עמדות על מקצוע הבדיקות בארץ ובעולם", "דברים שהיית מעוניינ/ת לשפר ביחס למקצוע ו/או ITCB", "מדוע אהיה המועמד/ת המתאימ/ה לתפקיד?", "מה הן תוכניותיי בארגון במידה ואתקבל?"];
 
@@ -55,13 +56,15 @@ export const FIELDS: Record<string, FieldDef> = {
   wantIstqb: { label: "פעילויות רצויות מבחינתך ב-ISTQB", req: true, who: "new" }, contribute: { label: "היכן לדעתך תוכל/י לתרום בארגון ITCB", req: false, who: "renew" },
   commit: { label: "בתקופת חברותי, אני מתחייב/ת:", req: true, who: "all" },
 };
-export type Labels = Record<string, { label: string; req: boolean }>;
+export type Labels = Record<string, { label: string; req: boolean; off?: boolean }>; // off: removed from the form by the manager (can be put back)
+/** A question the manager added in the settings. */
+export interface Custom { id: string; label: string; type: "text" | "long" | "select" | "multi"; options: string[]; req: boolean; who: "all" | "new" | "renew" }
 
 export async function config(): Promise<Config> {
   // The flat activity lists that were saved before categories existed are not used any more: their content is in the default categories above.
   const c: Config = { ...DEFAULTS, ...((await get<Partial<Config>>("config/form")) ?? {}) };
   const saved = c.fields ?? {}; c.fields = {};
-  for (const [k, d] of Object.entries(FIELDS)) c.fields[k] = { label: saved[k]?.label || d.label, req: d.lock ? true : saved[k]?.req ?? d.req };
+  for (const [k, d] of Object.entries(FIELDS)) { const off = !d.lock && !!saved[k]?.off; c.fields[k] = { label: saved[k]?.label || d.label, req: d.lock ? true : off ? false : saved[k]?.req ?? d.req, off }; }
   c.wantItcb = [...new Set(c.cats.flatMap((x) => x.items))]; c.prevItcb = [...new Set([...c.wantItcb, ...c.extras])];
   return c;
 }
@@ -79,8 +82,20 @@ export async function saveConfig(b: any): Promise<string | null> {
   if (b.fields !== undefined) {
     if (!b.fields || typeof b.fields !== "object") return "הגדרות השדות לא תקינות";
     const f: Labels = {};
-    for (const [k, d] of Object.entries(FIELDS)) { const x = b.fields[k] ?? c.fields[k], label = String(x?.label ?? "").trim().slice(0, 300); if (!label) return `לשדה "${d.label}" חסרה כותרת`; f[k] = { label, req: d.lock ? true : !!x.req }; }
+    for (const [k, d] of Object.entries(FIELDS)) { const x = b.fields[k] ?? c.fields[k], label = String(x?.label ?? "").trim().slice(0, 300); if (!label) return `לשדה "${d.label}" חסרה כותרת`; f[k] = { label, req: d.lock ? true : !!x.req, off: d.lock ? false : !!x.off }; }
     next.fields = f;
+  }
+  if (b.custom !== undefined) {
+    if (!Array.isArray(b.custom) || b.custom.length > 30) return "אפשר להוסיף עד 30 שדות";
+    const out: Custom[] = [];
+    for (const x of b.custom) {
+      const label = String(x?.label ?? "").trim().slice(0, 300), type = ["text", "long", "select", "multi"].includes(x?.type) ? x.type : "text", options = type === "select" || type === "multi" ? lines(x?.options, 40) ?? [] : [];
+      if (!/^c[a-z0-9]{6,12}$/.test(String(x?.id)) || out.some((y) => y.id === x.id)) return "אחד השדות החדשים לא תקין";
+      if (!label) return "לשדה חדש חסרה כותרת";
+      if ((type === "select" || type === "multi") && options.length < 2) return `לשדה "${label}" צריך לפחות שתי אפשרויות לבחירה`;
+      out.push({ id: x.id, label, type, options, req: !!x.req, who: x.who === "new" || x.who === "renew" ? x.who : "all" });
+    }
+    next.custom = out;
   }
   if (b.extras !== undefined) { const l = lines(b.extras, 40); if (!l) return "רשימת פעילויות האקסטרה לא תקינה"; next.extras = l; }
   for (const k of ["commit", "hours", "heard", "istqb", "docCats"] as const) { if (b[k] === undefined) continue; const l = lines(b[k], 40, k === "commit" ? 300 : 120); if (!l || !l.length) return "רשימה לא יכולה להיות ריקה"; next[k] = l; }
@@ -129,6 +144,13 @@ export function appFields(b: any, kind: "new" | "renew", c: Config): Fields | st
   if (must("wantItcb") && !f.wantItcb.length) return "צריך לבחור לפחות תחום התנדבות אחד ב-ITCB: קטגוריה, ובתוכה תת-קטגוריה";
   if (must("wantExtra") && !f.wantExtra!.length) return `צריך לסמן לפחות אחת: ${F.wantExtra.label}`;
   if (must("commit") && !f.commit) return "צריך לאשר את ההתחייבות";
+  f.x = [];
+  for (const q of c.custom) {
+    if (q.who !== "all" && q.who !== kind) continue;
+    const raw = b.x?.[q.id], v = q.type === "multi" ? picks(raw, q.options) : q.type === "select" ? (q.options.includes(raw) ? (raw as string) : "") : txt(raw, q.type === "long" ? 4000 : 300);
+    if (q.req && !v.length) return `חסר: ${q.label}`;
+    f.x.push({ id: q.id, label: q.label, v });
+  }
   return f;
 }
 

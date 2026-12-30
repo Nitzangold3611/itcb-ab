@@ -150,6 +150,24 @@ test("field settings: a heading can be renamed and a question made optional; nam
   assert.match((await call("POST", "apply", RENEW({ contribute: "" }))).d.error, /^חסר: היכן לדעתך/); const rn = await apply(RENEW({ contribute: "מיטאפים", joinYear: "" })), v = (await setSt(rn.id, "approved")).d.vol; assert.equal(v.since, (await all()).today);
   assert.equal((await call("PUT", "admin/config", { fields: F }, admin)).s, 200);
 });
+test("added, duplicated and removed fields: new questions are validated and saved with their heading; a removed question is no longer asked", async () => {
+  const put = (b) => call("PUT", "admin/config", b, admin), q = (o) => ({ id: "cabc12345", label: "מידת חולצה", type: "select", options: ["S", "M", "L"], req: true, who: "all", ...o });
+  for (const [custom, re] of [[[q({ id: "bad id" })], /לא תקין/], [[q(), q()], /לא תקין/], [[q({ label: " " })], /חסרה כותרת/], [[q({ options: ["S"] })], /שתי אפשרויות/], [Array.from({ length: 31 }, (_, i) => q({ id: "c" + String(i).padStart(7, "0") })), /עד 30/]]) assert.match((await put({ custom })).d.error, re);
+  const custom = [q(), q({ id: "cnewonly1", label: "תחומי עניין", type: "multi", options: ["אוטומציה", "ביצועים", "אבטחה"], req: false, who: "new" }), q({ id: "crenew001", label: "הערות למחדשים", type: "long", options: ["x"], req: true, who: "renew" })];
+  assert.equal((await put({ custom })).s, 200); const fm = (await call("GET", "form")).d; assert.equal(fm.custom.length, 3); assert.deepEqual(fm.custom[2].options, []);
+  assert.match((await call("POST", "apply", NEW())).d.error, /^חסר: מידת חולצה$/); assert.match((await call("POST", "apply", NEW({ x: { cabc12345: "XXL" } }))).d.error, /מידת חולצה/);
+  MAIL.sent.length = 0; const a = await apply(NEW({ x: { cabc12345: "M", cnewonly1: ["אבטחה", "לא קיים"], crenew001: "לא רלוונטי" } }));
+  assert.deepEqual(a.f.x, [{ id: "cabc12345", label: "מידת חולצה", v: "M" }, { id: "cnewonly1", label: "תחומי עניין", v: ["אבטחה"] }]); assert.match(MAIL.sent[1].htmlContent, /שאלות נוספות<\/h2><dl><dt>מידת חולצה<\/dt><dd>M<\/dd><dt>תחומי עניין<\/dt><dd>אבטחה/);
+  assert.match((await call("POST", "apply", RENEW({ x: { cabc12345: "S" } }))).d.error, /^חסר: הערות למחדשים$/);
+  // removing built-in questions: they are not asked and not required; locked ones cannot be removed
+  const F = fm.fields, off = (k) => ({ ...F[k], off: true });
+  assert.equal((await put({ custom: [], fields: { ...F, recommender: off("recommender"), cv: off("cv"), m5: off("m5"), wantItcb: off("wantItcb"), commit: off("commit"), email: off("email"), joinYear: off("joinYear") } })).s, 200);
+  const G = (await call("GET", "form")).d.fields; assert.equal(G.cv.off, true); assert.equal(G.cv.req, false); assert.equal(G.email.off, false); assert.equal(G.email.req, true);
+  const b = await apply(NEW({ recommender: "", cv: undefined, m5: "", wantItcb: [], commit: false, joinYear: "" })); assert.equal(b.files.length, 0); assert.deepEqual(b.f.x, []); assert.equal((await setSt(b.id, "approved")).s, 200);
+  // answers given to a question that was later deleted stay on the request, with their heading
+  assert.equal((await all()).apps.find((x) => x.id === a.id).f.x[0].label, "מידת חולצה");
+  assert.equal((await put({ fields: F })).s, 200); assert.equal((await call("GET", "form")).d.fields.cv.req, true);
+});
 test("requests from another site are refused", async () => { assert.equal((await call("POST", "apply", NEW(), null, { origin: "https://evil.example" })).s, 403); });
 test("Google Forms history: one card per person with a line per year, merged by email or name, and a second import adds nothing", async () => {
   const R = (o) => ({ t: o.d + " 10:00", first: "רון", last: "שדה", work: "חברה", role: "QA", email: "ron@example.com", phone: "0500000000", kind: "renew", joinYear: "2015", prevItcb: ["שיווק"], wantItcb: ["אקרדיטציה"], commit: true, ...o });

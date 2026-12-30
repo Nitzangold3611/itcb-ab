@@ -125,6 +125,22 @@ test("active list: cards on it stay active, the rest become not active, and noth
   const after = (await all()).vols; assert.equal(after.filter((v) => !v.inactive).length, 2); assert.equal(after.length, before.length); assert.equal(after.find((v) => v.id !== keep[0].id && v.id !== keep[1].id).events.at(-1).title, "סומן/ה כלא פעיל/ה");
   await call("POST", "admin/active", { active: before.filter((v) => !v.inactive).map((v) => v.email || `${v.first} ${v.last}`) }, admin);
 });
+test("approval steps of a join request: feedback, interview recommendations, EB vote by name; closed after the decision", async () => {
+  await call("PUT", "admin/config", { eb: ["רון שדה", "טל נוי", "גל אור"] }, admin); assert.equal((await call("GET", "form")).d.eb, undefined);
+  const a = await apply(NEW()), rv = (b) => call("POST", `admin/apps/${a.id}/review`, b, admin);
+  assert.equal((await rv({})).s, 400); assert.equal((await rv({ s1: { text: "", rec: "bogus" } })).s, 400); assert.equal((await call("POST", `admin/apps/${a.id}/review`, { s1: { text: "x" } })).s, 401);
+  let r = await rv({ s1: { text: "מועמדת מצוינת", rec: "yes" } }); assert.equal(r.d.app.st, "review"); assert.equal(r.d.app.review.s1.by, "ניצן גולדנברג"); assert.match(r.d.app.log.at(-1).a, /שלב 1.*ממליץ/);
+  assert.equal((await rv({ when: "מחר" })).s, 400); assert.equal((await rv({ when: "2027-01-12T18:30" })).d.app.review.when, "2027-01-12T18:30");
+  assert.equal((await rv({ addRec: { who: "", text: "x" } })).s, 400); r = await rv({ addRec: { who: "דנה לוי", text: "ממליצה" } }); const rec = r.d.app.review.recs[0]; await rv({ addRec: { who: "יוסי", text: "x" } }); assert.equal((await rv({ delRec: "nope" })).s, 404);
+  r = await rv({ delRec: r.d.app.review.recs.length && (await all()).apps.find((x) => x.id === a.id).review.recs[1].id }); assert.deepEqual(r.d.app.review.recs.map((x) => x.id), [rec.id]);
+  r = await rv({ votes: { "רון שדה": "yes", "טל נוי": "no", "מישהו אחר": "yes", "גל אור": "maybe" } }); assert.deepEqual(r.d.app.review.votes, { "רון שדה": "yes", "טל נוי": "no" }); assert.match(r.d.app.log.at(-1).a, /1 אישרו, 1 לא אישרו, 1 טרם הצביעו/);
+  r = await rv({ votes: { "גל אור": "yes", "טל נוי": "" } }); assert.deepEqual(r.d.app.review.votes, { "רון שדה": "yes", "גל אור": "yes" });
+  MAIL.sent.length = 0; await call("POST", `admin/apps/${a.id}/send`, { to: ["eb@itcb.org.il"] }, admin); assert.doesNotMatch(MAIL.sent[0].htmlContent, /מועמדת מצוינת|דנה לוי/);
+  const pr = await (await fetch(S.url + `/api/admin/apps/${a.id}/print`, { headers: { cookie: admin } })).text(); assert.match(pr, /תהליך האישור \(פנימי\)/); assert.match(pr, /דנה לוי: ממליצה/); assert.match(pr, /2 אישרו, 0 לא אישרו, 1 טרם הצביעו/);
+  const v = (await setSt(a.id, "approved")).d.vol; assert.match(v.events.find((e) => e.type === "joined").note, /הצבעת ה-EB: 2 אישרו, 0 לא אישרו/);
+  assert.equal((await rv({ s1: { text: "שינוי מאוחר" } })).s, 409);
+  const rn = await apply(RENEW()); assert.equal((await call("POST", `admin/apps/${rn.id}/review`, { s1: { text: "x" } }, admin)).s, 409);
+});
 test("requests from another site are refused", async () => { assert.equal((await call("POST", "apply", NEW(), null, { origin: "https://evil.example" })).s, 403); });
 test("Google Forms history: one card per person with a line per year, merged by email or name, and a second import adds nothing", async () => {
   const R = (o) => ({ t: o.d + " 10:00", first: "רון", last: "שדה", work: "חברה", role: "QA", email: "ron@example.com", phone: "0500000000", kind: "renew", joinYear: "2015", prevItcb: ["שיווק"], wantItcb: ["אקרדיטציה"], commit: true, ...o });

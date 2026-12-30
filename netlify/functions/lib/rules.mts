@@ -11,7 +11,7 @@ export interface Config {
   intro: string; commit: string[]; hours: string[]; heard: string[];
   cats: Cat[]; // ITCB volunteering areas: a category opens its sub-categories. Used for both "previous" and "desired".
   prevItcb: string[]; wantItcb: string[]; // every sub-category, flat (worked out from cats)
-  istqb: string[]; docCats: string[];
+  istqb: string[]; docCats: string[]; eb: string[]; // eb: Executive Board members, who vote on a request to join
   notify: string[]; open: boolean;
 }
 export const DEFAULTS: Config = {
@@ -28,7 +28,7 @@ export const DEFAULTS: Config = {
   ],
   prevItcb: [], wantItcb: [], istqb: ISTQB,
   docCats: ["קורות חיים", "מניפסט", "תעודה", "הסכם / התחייבות", "אחר"],
-  notify: [], open: true,
+  notify: [], open: true, eb: [],
 };
 export const MANIFEST = ["רקע על המועמד/ת", "\"אני מאמין\" – עמדות על מקצוע הבדיקות בארץ ובעולם", "דברים שהיית מעוניינ/ת לשפר ביחס למקצוע ו/או ITCB", "מדוע אהיה המועמד/ת המתאימ/ה לתפקיד?", "מה הן תוכניותיי בארגון במידה ואתקבל?"];
 
@@ -54,6 +54,7 @@ export async function saveConfig(b: any): Promise<string | null> {
   }
   for (const k of ["commit", "hours", "heard", "istqb", "docCats"] as const) { if (b[k] === undefined) continue; const l = lines(b[k], 40, k === "commit" ? 300 : 120); if (!l || !l.length) return "רשימה לא יכולה להיות ריקה"; next[k] = l; }
   if (b.notify !== undefined) { const l = lines(b.notify, 10); if (!l || l.some((e) => !EMAIL.test(e))) return "אחת מכתובות המייל להתראות לא תקינה"; next.notify = l.map((e) => e.toLowerCase()); }
+  if (b.eb !== undefined) { const l = lines(b.eb, 30, 60); if (!l) return "רשימת חברי ה-EB לא תקינה"; next.eb = l; }
   if (b.intro !== undefined) next.intro = String(b.intro).trim().slice(0, 1000);
   if (b.open !== undefined) next.open = !!b.open;
   const { wantItcb, prevItcb, ...keep } = next; await put("config/form", keep); return null;

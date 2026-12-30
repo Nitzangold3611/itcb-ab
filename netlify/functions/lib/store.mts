@@ -14,7 +14,9 @@ export interface Fields {
   heard: string[]; heardOther: string; recommender: string; hours: string;
   wantItcb: string[]; wantItcbOther: string; wantIstqb: string[]; wantIstqbOther: string; commit: boolean;
 }
-export interface App { id: string; kind: "new" | "renew"; st: AppStatus; created: number; f: Fields; files: FileRef[]; log: LogLine[]; volId?: string; src?: string } // src: the row it was imported from, so a second import adds nothing twice
+/** The three approval steps of a request to join: manager feedback, Zoom interview, Executive Board vote. */
+export interface Review { s1?: { text: string; rec: string; by: string; at: number }; when?: string; recs: { id: string; who: string; text: string; by: string; at: number }[]; votes: Record<string, "yes" | "no"> }
+export interface App { id: string; kind: "new" | "renew"; st: AppStatus; created: number; f: Fields; files: FileRef[]; log: LogLine[]; volId?: string; src?: string; review?: Review } // src: the row it was imported from, so a second import adds nothing twice
 export type EventType = "joined" | "applied" | "renewed" | "volunteered" | "doc" | "updated" | "note" | "status";
 export interface Ev { id: string; d: string; type: EventType; title: string; note?: string; hours?: number; who: string; at: number }
 export interface Doc extends FileRef { cat: string; note: string; t: number; who: string }

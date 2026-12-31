@@ -39,7 +39,7 @@ test("statuses, notes, and approval opens a volunteer card with the CV, manifest
   assert.equal((await setSt(a.id, "review")).d.app.st, "review"); assert.equal((await setSt(a.id, "review")).s, 409); assert.equal((await setSt(a.id, "bogus")).s, 400);
   assert.equal((await call("POST", `admin/apps/${a.id}/note`, { note: "לבדוק עם הממליץ" }, admin)).d.app.log.at(-1).note, "לבדוק עם הממליץ");
   MAIL.sent.length = 0; const r = await setSt(a.id, "approved", { notify: true, note: "ברוכה הבאה" }); assert.equal(r.s, 200); assert.equal(r.d.warn, null);
-  const v = r.d.vol, { today } = await all(); assert.equal(v.since, today); assert.equal(v.until, `${+today.slice(0, 4) + 1}${today.slice(4)}`);
+  const v = r.d.vol, { today } = await all(); assert.equal(v.since, today); assert.equal(v.until, `${+today.slice(0, 4) + 2}${today.slice(4)}`);
   assert.equal(v.docs[0].name, "קורות חיים.pdf"); assert.equal(v.manifest[1], "אני מאמין"); assert.equal(v.cert, "CTFL"); assert.equal(v.hours, "שעתיים בשבוע");
   assert.deepEqual(v.events.map((e) => e.type).sort(), ["applied", "doc", "joined"]);
   assert.match(MAIL.sent[0].subject, /אושרה/); assert.match(MAIL.sent[0].htmlContent, /ברוכה הבאה/);
@@ -67,15 +67,15 @@ test("sending a request by email carries the details and the attached files, and
 test("renewal: asks for previous activities, and approval of a member without a card opens one from the join year", async () => {
   assert.match((await call("POST", "apply", RENEW({ prevItcb: [] }))).d.error, /פעילות קודמת/);
   MAIL.sent.length = 0; const a = await apply(RENEW()); assert.equal(a.files.length, 0); assert.equal(a.f.m1, ""); assert.match(MAIL.sent[0].subject, /טופס חידוש החברות/); assert.doesNotMatch(MAIL.sent[0].subject + MAIL.sent[1].htmlContent, /טופס מועמדות|טופס המועמדות/);
-  const v = (await setSt(a.id, "approved")).d.vol, { today } = await all(); assert.equal(v.since, "2023-01-01"); assert.equal(v.until, `${+today.slice(0, 4) + 1}${today.slice(4)}`); assert.ok(v.events.some((e) => e.type === "renewed"));
+  const v = (await setSt(a.id, "approved")).d.vol, { today } = await all(); assert.equal(v.since, "2023-01-01"); assert.equal(v.until, `${+today.slice(0, 4) + 2}${today.slice(4)}`); assert.ok(v.events.some((e) => e.type === "renewed"));
 });
 test("manual card, personal renewal link, and renewal extends the same card by a year from its expiry", async () => {
-  const c = await call("POST", "admin/vols", { first: "יוסי", last: "לוי", email: "yossi@example.com", phone: "0501112222", since: "2026-03-10" }, admin); assert.equal(c.s, 201); const v = c.d.vol; assert.equal(v.until, "2027-03-10");
+  const c = await call("POST", "admin/vols", { first: "יוסי", last: "לוי", email: "yossi@example.com", phone: "0501112222", since: "2026-03-10" }, admin); assert.equal(c.s, 201); const v = c.d.vol; assert.equal(v.until, "2028-03-10");
   assert.equal((await call("POST", "admin/vols", { first: "יוסי", last: "לוי", email: "yossi@example.com", since: "2026-03-10" }, admin)).s, 409);
   const { link } = (await call("GET", `admin/vols/${v.id}/link`, null, admin)).d, r = new URL(link).searchParams.get("r");
   const pre = await call("GET", "renew?r=" + r); assert.equal(pre.d.first, "יוסי"); assert.equal(pre.d.joinYear, 2026); assert.equal((await call("GET", "renew?r=" + r.slice(0, -2) + "xx")).s, 404);
   const a = await apply(RENEW({ first: "יוסי", last: "לוי", email: "yossi.new@example.com", r })); assert.equal(a.volId, v.id);
-  const v2 = (await setSt(a.id, "approved")).d.vol; assert.equal(v2.id, v.id); assert.equal(v2.until, "2028-03-10"); assert.equal(v2.email, "yossi.new@example.com"); assert.equal((await all()).vols.filter((x) => x.last === "לוי").length, 1);
+  const v2 = (await setSt(a.id, "approved")).d.vol; assert.equal(v2.id, v.id); assert.equal(v2.until, "2030-03-10"); assert.equal(v2.email, "yossi.new@example.com"); assert.equal((await all()).vols.filter((x) => x.last === "לוי").length, 1);
   MAIL.sent.length = 0; assert.equal((await call("POST", `admin/vols/${v.id}/invite`, {}, admin)).s, 200); assert.match(MAIL.sent[0].htmlContent, /\?r=/);
 });
 test("card: documents, volunteering, manual renewal, edits are all on the timeline", async () => {
@@ -85,8 +85,8 @@ test("card: documents, volunteering, manual renewal, edits are all on the timeli
   assert.equal((await call("GET", "admin/file/" + doc.id, null, admin)).d.toString(), "%PDF-1.4 test");
   r = await call("POST", u + "/events", { type: "volunteered", title: "שופט/ת בתחרות ISTC", d: "2026-05-20", hours: 6 }, admin); const e = r.d.vol.events.at(-1); assert.equal(e.hours, 6);
   assert.equal((await call("POST", u + "/events", { type: "volunteered", title: "" }, admin)).s, 400);
-  r = await call("POST", u + "/events", { type: "renewed", d: "2026-05-25" }, admin); assert.equal(r.d.vol.until, "2027-06-01");
-  r = await call("PUT", u, { first: "מיכל", last: "אברהם-כהן", since: "2025-06-01", until: "2027-06-01", phone: "0541234567" }, admin); assert.match(r.d.vol.events.at(-1).note, /שם משפחה, טלפון/);
+  r = await call("POST", u + "/events", { type: "renewed", d: "2026-05-25" }, admin); assert.equal(r.d.vol.until, "2028-06-01");
+  r = await call("PUT", u, { first: "מיכל", last: "אברהם-כהן", since: "2025-06-01", until: "2028-06-01", phone: "0541234567" }, admin); assert.match(r.d.vol.events.at(-1).note, /שם משפחה, טלפון/);
   assert.equal((await call("DELETE", `${u}/events/${e.id}`, null, admin)).s, 200); assert.equal((await call("DELETE", `${u}/events/${r.d.vol.events[0].id}`, null, admin)).s, 409);
   assert.equal((await call("DELETE", `${u}/docs/${doc.id}`, null, admin)).s, 200); assert.equal((await call("GET", "admin/file/" + doc.id, null, admin)).s, 404);
   assert.equal((await call("DELETE", u, null, admin)).s, 200); assert.equal((await call("PUT", u, {}, admin)).s, 404);
@@ -97,7 +97,7 @@ test("deleting a card removes its requests and files", async () => {
 });
 test("import adds members and reports bad or repeated rows", async () => {
   const r = await call("POST", "admin/import", { rows: [{ first: "אבי", last: "מזרחי", email: "avi@example.com", since: "2024-02-01" }, { first: "", last: "x", since: "2024-01-01" }, { first: "אבי", last: "מזרחי", email: "avi@example.com", since: "2024-02-01" }, { first: "רות", last: "דוד", since: "לא תאריך" }] }, admin);
-  assert.equal(r.d.added, 1); assert.equal(r.d.skipped.length, 3); assert.equal((await all()).vols.find((v) => v.email === "avi@example.com").until, "2025-02-01");
+  assert.equal(r.d.added, 1); assert.equal(r.d.skipped.length, 3); assert.equal((await all()).vols.find((v) => v.email === "avi@example.com").until, "2026-02-01");
 });
 test("settings: lists can be edited and reach the form; a second manager can be added", async () => {
   assert.equal((await call("PUT", "admin/config", { hours: [] }, admin)).s, 400); assert.equal((await call("PUT", "admin/config", { notify: ["x"] }, admin)).s, 400);
@@ -168,6 +168,88 @@ test("added, duplicated and removed fields: new questions are validated and save
   assert.equal((await all()).apps.find((x) => x.id === a.id).f.x[0].label, "מידת חולצה");
   assert.equal((await put({ fields: F })).s, 200); assert.equal((await call("GET", "form")).d.fields.cv.req, true);
 });
+test("a new candidate has no joining year, even if one is sent", async () => { const a = await apply(NEW({ joinYear: 2019 })); assert.equal(a.f.joinYear, 0); assert.equal((await setSt(a.id, "approved")).d.vol.since, (await all()).today); });
+
+test("activities: who is assigned and when; a finished activity is on record for its members only", async () => {
+  const mk = async (n) => (await call("POST", "admin/vols", { first: n, last: "פעיל", email: `${n}@act.example.com`, since: "2025-01-10" }, admin)).d.vol, [a1, a2] = [await mk("alef"), await mk("bet")];
+  const A = (o) => call("POST", "admin/acts", { title: "כתיבת שאלות CTFL", cat: "בחינות והסמכה", item: "יצירת בחינות", planStart: "2026-10-01", planEnd: "2026-11-15", status: "planned", members: [a1.id, "no-such-id"], ...o }, admin);
+  for (const [o, re] of [[{ title: " " }, /חסר שם/], [{ planEnd: "2026-09-01" }, /מוקדם/], [{ actStart: "אתמול" }, /לא תקין/], [{ status: "done", planStart: "", planEnd: "" }, /תאריך אחד/]]) assert.match((await A(o)).d.error, re);
+  assert.equal((await call("POST", "admin/acts", { title: "x" })).s, 401);
+  const act = (await A({})).d.act; assert.deepEqual(act.members, [a1.id]); assert.equal(act.by, "ניצן גולדנברג");
+  const link = async (v) => new URL((await call("GET", `admin/vols/${v.id}/link`, null, admin)).d.link).searchParams.get("r"), pre = async (v) => (await call("GET", "renew?r=" + (await link(v)))).d;
+  assert.deepEqual((await pre(a1)).logged, []); // planned: nothing on record yet
+  const done = await call("PUT", "admin/acts/" + act.id, { ...act, status: "done", actStart: "2026-10-03", actEnd: "2026-11-20", hours: 12 }, admin); assert.equal(done.d.act.status, "done");
+  assert.deepEqual((await pre(a1)).logged, [{ d: "2026-11-20", title: "כתיבת שאלות CTFL · יצירת בחינות", hours: 12, act: act.id }]); assert.deepEqual((await pre(a2)).logged, []);
+  assert.equal((await all()).acts.length, 1); assert.equal((await call("DELETE", "admin/acts/" + act.id, null, admin)).s, 200); assert.equal((await call("PUT", "admin/acts/" + act.id, act, admin)).s, 404); assert.deepEqual((await pre(a1)).logged, []);
+});
+
+test("renewal by email: the personal link goes only to a member's address, the form opens with history and recorded activities, and each previous activity can carry a note", async () => {
+  const v = (await call("POST", "admin/vols", { first: "נעמה", last: "שחר", email: "naama@example.com", phone: "0501231234", work: "חברה", role: "QA", since: "2024-03-01", until: "2027-01-31" }, admin)).d.vol;
+  await call("POST", `admin/vols/${v.id}/events`, { type: "volunteered", title: "שיפוט בתחרות", d: (await all()).today, hours: 5 }, admin); await call("POST", `admin/vols/${v.id}/events`, { type: "volunteered", title: "ישן מדי", d: "2024-05-01" }, admin);
+  await call("POST", "admin/acts", { title: "מיטאפ אוטומציה", status: "done", actEnd: "2026-06-10", members: [v.id] }, admin);
+  assert.equal((await call("POST", "renew-link", { email: "x" })).s, 400);
+  MAIL.sent.length = 0; assert.deepEqual((await call("POST", "renew-link", { email: "stranger@example.com" })).d, { mail: true }); assert.equal(MAIL.sent.length, 0);
+  assert.deepEqual((await call("POST", "renew-link", { email: " Naama@Example.com " })).d, { mail: true }); assert.equal(MAIL.sent.length, 1); assert.equal(MAIL.sent[0].to[0].email, "naama@example.com");
+  const r = MAIL.sent[0].htmlContent.match(/\?r=([\w.-]+)/)[1], pre = (await call("GET", "renew?r=" + r)).d;
+  assert.equal(pre.since, "2024-03-01"); assert.equal(pre.until, "2027-01-31"); assert.deepEqual(pre.renewals, []); assert.deepEqual(pre.logged.map((x) => x.title), ["שיפוט בתחרות", "מיטאפ אוטומציה"]); assert.equal(pre.phone, "0501231234");
+  const key = ENV.BREVO_API_KEY; delete ENV.BREVO_API_KEY; assert.deepEqual((await call("POST", "renew-link", { email: "naama@example.com" })).d, { mail: false }); ENV.BREVO_API_KEY = key;
+  // through the link: no joining year is asked, the record is attached, notes are kept only for ticked activities
+  const a = await apply(RENEW({ first: "נעמה", last: "שחר", email: "naama@example.com", joinYear: "", r, prevItcb: ["שיווק", "אקרדיטציה"], prevNotes: { "שיווק": "ניהלתי את עמוד הלינקדאין", "יצירת בחינות": "לא סומן" } }));
+  assert.equal(a.volId, v.id); assert.equal(a.f.joinYear, 2024); assert.deepEqual(a.f.prevNotes, { "שיווק": "ניהלתי את עמוד הלינקדאין" }); assert.deepEqual(a.f.logged.map((x) => x.title), ["שיפוט בתחרות", "מיטאפ אוטומציה"]);
+  const pr = await (await fetch(S.url + `/api/admin/apps/${a.id}/print`, { headers: { cookie: admin } })).text(); assert.match(pr, /שיווק: ניהלתי את עמוד הלינקדאין/); assert.match(pr, /פעילויות רשומות במערכת/); assert.match(pr, /מיטאפ אוטומציה/);
+  assert.match((await call("POST", "apply", RENEW({ joinYear: "" }))).d.error, /שנת הצטרפות/); // by hand, without a link, the year is still asked
+  const F = (await call("GET", "form")).d.fields; await call("PUT", "admin/config", { fields: { ...F, prevDetail: { ...F.prevDetail, req: true } } }, admin);
+  assert.match((await call("POST", "apply", RENEW({ prevItcb: ["שיווק"] }))).d.error, /חסר פירוט: מה עשית ב"שיווק"/); await call("PUT", "admin/config", { fields: F }, admin);
+  const v2 = (await setSt(a.id, "approved")).d.vol; assert.equal(v2.until, "2029-01-31"); assert.deepEqual((await call("GET", "renew?r=" + r)).d.renewals, [(await all()).today]);
+});
+
+test("personal area: invitation, choosing a password once, sign-in, profile; members and managers never cross", async () => {
+  const v = (await call("POST", "admin/vols", { first: "אורי", last: "גבע", email: "uri@example.com", phone: "0507654321", since: "2026-06-01" }, admin)).d.vol, m = (mth, p, b, c) => call(mth, "m/" + p, b, c);
+  await call("POST", `admin/vols/${v.id}/docs`, { file: { name: "תעודה.pdf", data: PDF }, cat: "תעודה" }, admin); const other = (await all()).vols.find((x) => x.docs.length && x.id !== v.id);
+  assert.equal((await m("GET", "me")).s, 401); assert.equal((await m("POST", "login", { email: "uri@example.com", password: "whatever-123" })).s, 401);
+  MAIL.sent.length = 0; const inv = await call("POST", `admin/vols/${v.id}/login-invite`, {}, admin); assert.equal(inv.s, 200); assert.equal(inv.d.sent, true); assert.equal(inv.d.login.set, false); assert.equal(MAIL.sent[0].to[0].email, "uri@example.com");
+  const t = new URL(inv.d.link).searchParams.get("t"); assert.ok(MAIL.sent[0].htmlContent.includes(t)); assert.ok(inv.d.link.startsWith(S.url + "/me?t="));
+  assert.match((await m("POST", "set", { t, password: "short" })).d.error, /10 תווים/); assert.equal((await m("POST", "set", { t: t.slice(0, -3) + "abc", password: "Member-Pass-1" })).s, 403);
+  const set = await m("POST", "set", { t, password: "Member-Pass-1" }); assert.equal(set.s, 200); const mc = set.c; assert.match(mc, /^itcb_ab_m=/);
+  assert.equal((await m("POST", "set", { t, password: "Another-Pass-2" })).s, 403); // the link worked once
+  const me = (await m("GET", "me", null, mc)).d.me; assert.equal(me.first, "אורי"); assert.equal(me.since, "2026-06-01"); assert.equal(me.until, "2028-06-01"); assert.equal(me.health.color, "green"); assert.equal(me.docs.length, 1); assert.match(me.renewUrl, /^\/\?r=/); assert.equal(me.pending, null);
+  assert.equal(JSON.stringify(me).includes("hash"), false); assert.equal(JSON.stringify(await all()).includes('"hash"'), false); assert.equal((await all()).logins[v.id].set, true);
+  // a member's session opens nothing of the managers', and the other way round
+  for (const p of ["admin/all", "admin/users", "me", "admin/vols/" + v.id + "/link"]) assert.equal((await call("GET", p, null, mc)).s, 401, p);
+  assert.equal((await m("GET", "me", null, admin)).s, 401); assert.equal((await call("POST", "admin/acts", { title: "x" }, mc)).s, 401);
+  assert.equal((await m("GET", "file/" + me.docs[0].id, null, mc)).d.toString(), "%PDF-1.4 test"); assert.equal((await m("GET", "file/" + other.docs.find((d) => !d.url).id, null, mc)).s, 404);
+  assert.match((await m("PUT", "me", { phone: "12" }, mc)).d.error, /טלפון/); const up = await m("PUT", "me", { phone: "050-1112233", work: "מקום חדש", role: "", first: "האקר" }, mc); assert.equal(up.d.me.work, "מקום חדש"); assert.equal(up.d.me.first, "אורי");
+  assert.match((await all()).vols.find((x) => x.id === v.id).events.at(-1).title, /עודכנו באזור האישי/);
+  // sign-in with the chosen password; a renewal request shows as pending
+  assert.equal((await m("POST", "login", { email: "uri@example.com", password: "wrong-pass-123" })).s, 401); const li = await m("POST", "login", { email: "URI@example.com", password: "Member-Pass-1" }); assert.equal(li.s, 200);
+  await apply(RENEW({ first: "אורי", last: "גבע", email: "uri@example.com", r: me.renewUrl.slice(4) })); assert.deepEqual((await m("GET", "me", null, li.c)).d.me.pending.kind, "renew");
+  // forgot password: a new one-time link by email; the new password ends the old session
+  MAIL.sent.length = 0; assert.equal((await m("POST", "forgot", { email: "nobody@example.com" })).s, 200); assert.equal(MAIL.sent.length, 0); assert.equal((await m("POST", "forgot", { email: "uri@example.com" })).s, 200);
+  const t2 = MAIL.sent[0].htmlContent.match(/me\?t=([\w.-]+)/)[1]; assert.notEqual(t2, t); const s2 = await m("POST", "set", { t: t2, password: "Member-Pass-2" }); assert.equal(s2.s, 200); assert.equal((await m("GET", "me", null, mc)).s, 401); assert.equal((await m("GET", "me", null, s2.c)).s, 200);
+  // marked not active: signed out, cannot sign in, cannot be invited
+  await call("POST", "admin/active", { active: (await all()).vols.filter((x) => !x.inactive && x.id !== v.id).map((x) => x.email || `${x.first} ${x.last}`) }, admin);
+  assert.equal((await m("GET", "me", null, s2.c)).s, 401); assert.equal((await m("POST", "login", { email: "uri@example.com", password: "Member-Pass-2" })).s, 403); assert.equal((await call("POST", `admin/vols/${v.id}/login-invite`, {}, admin)).s, 409);
+  const noMail = (await call("POST", "admin/vols", { first: "בלי", last: "דואל", since: "2026-01-01" }, admin)).d.vol; assert.equal((await call("POST", `admin/vols/${noMail.id}/login-invite`, {}, admin)).s, 400);
+});
+
+test("membership colour: green when active lately, blue then yellow with nothing on record, red near the end or after it", async () => {
+  const { health, doneBy } = await import("./.build/rules.mjs"), H = { blue: 9, yellow: 15, red: 3 }, now = "2026-12-31";
+  const V = (o) => ({ id: "v1", since: "2025-01-01", until: "2028-01-01", inactive: false, events: [], ...o }), vol = (d) => ({ type: "volunteered", d, title: "x" }), c = (v, acts = []) => health(v, doneBy(v, acts, now), H, now).color;
+  assert.equal(c(V({ events: [vol("2026-10-01")] })), "green"); assert.equal(c(V({ events: [vol("2026-03-01")] })), "blue"); assert.equal(c(V({ events: [vol("2025-08-01")] })), "yellow");
+  assert.equal(c(V({ since: "2026-11-01" })), "green"); assert.equal(c(V({})), "yellow"); assert.equal(c(V({ events: [{ type: "renewed", d: "2026-09-01", title: "" }] })), "green");
+  assert.equal(c(V({ until: "2027-03-01", events: [vol("2026-12-01")] })), "red"); assert.equal(c(V({ until: "2026-12-01" })), "red"); assert.equal(c(V({ inactive: true })), "off");
+  const act = (o) => ({ id: "a", title: "פעילות", cat: "", item: "", planStart: "", planEnd: "", actStart: "", actEnd: "", hours: 0, members: ["v1"], status: "done", notes: "", ...o });
+  assert.equal(c(V({}), [act({ actEnd: "2026-11-01" })]), "green"); assert.equal(c(V({}), [act({ actEnd: "2026-11-01", members: ["other"] })]), "yellow"); assert.equal(c(V({}), [act({ planStart: "2026-11-01", status: "planned" })]), "yellow"); assert.equal(c(V({}), [act({ actEnd: "2027-02-01" })]), "yellow");
+  assert.match(health(V({ events: [vol("2026-03-01")] }), [{ d: "2026-03-01", title: "x" }], H, now).text, /לפני 10 חודשים/);
+});
+
+test("settings: membership term and colour thresholds", async () => {
+  const put = (b) => call("PUT", "admin/config", b, admin); assert.equal((await call("GET", "form")).d.term, 2); assert.deepEqual((await all()).config.health, { blue: 9, yellow: 15, red: 3 });
+  assert.equal((await put({ term: 7 })).s, 400); assert.equal((await put({ health: { blue: 10, yellow: 5, red: 3 } })).s, 400); assert.equal((await put({ health: { blue: 4, yellow: 8, red: 2 }, term: 1 })).s, 200);
+  const v = (await call("POST", "admin/vols", { first: "שנה", last: "אחת", since: "2026-05-05" }, admin)).d.vol; assert.equal(v.until, "2027-05-05");
+  assert.equal((await put({ health: { blue: 9, yellow: 15, red: 3 }, term: 2 })).s, 200);
+});
+
 test("requests from another site are refused", async () => { assert.equal((await call("POST", "apply", NEW(), null, { origin: "https://evil.example" })).s, 403); });
 test("Google Forms history: one card per person with a line per year, merged by email or name, and a second import adds nothing", async () => {
   const R = (o) => ({ t: o.d + " 10:00", first: "רון", last: "שדה", work: "חברה", role: "QA", email: "ron@example.com", phone: "0500000000", kind: "renew", joinYear: "2015", prevItcb: ["שיווק"], wantItcb: ["אקרדיטציה"], commit: true, ...o });
@@ -179,7 +261,7 @@ test("Google Forms history: one card per person with a line per year, merged by 
   assert.equal(tal.since, "2023-05-31"); assert.equal(tal.until, "2024-12-31"); assert.equal(tal.docs.length, 1); assert.equal(tal.docs[0].url, "https://drive.google.com/open?id=abc"); assert.equal(tal.hours, "שלוש שעות בשבוע");
   const apps = d.apps.filter((a) => a.volId === ron.id); assert.equal(apps.length, 2); assert.ok(apps.every((a) => a.st === "approved"));
   const again = await call("POST", "admin/import-forms", { rows, rule: "old" }, admin); assert.equal(again.d.added, 0); assert.equal((await all()).vols.filter((v) => v.last === "שדה").length, 1);
-  const y = await call("POST", "admin/import-forms", { rows: [R({ d: "2026-02-10", first: "גל", last: "אור", email: "gal@example.com", kind: "new" })], rule: "year" }, admin); assert.equal((await all()).vols.find((v) => v.last === "אור").until, "2027-02-10"); assert.equal(y.d.cards, 1);
+  const y = await call("POST", "admin/import-forms", { rows: [R({ d: "2026-02-10", first: "גל", last: "אור", email: "gal@example.com", kind: "new" })], rule: "year" }, admin); assert.equal((await all()).vols.find((v) => v.last === "אור").until, "2028-02-10"); assert.equal(y.d.cards, 1);
   assert.equal((await call("POST", "admin/import-forms", { rows, rule: "date" }, admin)).s, 400);
   const yr = +(await all()).today.slice(0, 4), f = await call("POST", "admin/import-forms", { rows: [R({ d: `${yr - 1}-03-05`, first: "נועה", last: "בר", email: "noa@example.com" }), R({ d: `${yr - 4}-06-01`, first: "עדי", last: "גל", email: "adi@example.com" })], rule: "date", until: `${yr + 1}-01-31` }, admin);
   assert.equal(f.d.expired, 1);

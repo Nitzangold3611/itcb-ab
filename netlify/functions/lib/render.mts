@@ -17,7 +17,7 @@ export function rows(a: App, L: Labels = DEF): [string, [string, string][]][] {
     if (f.m1 || f.m2 || f.m3 || f.m4 || f.m5 || f.cert) out.push(["מניפסט מועמד לחברות בארגון ITCB – קבוצת AB", [...(["m1", "m2", "m3", "m4", "m5"] as const).map((k, i): [string, string] => [`${i + 1}. ${l(k)}`, f[k] || "—"]), ["6. " + l("cert"), f.cert === "yes" ? "כן: " + f.certWhich : f.cert === "no" ? "לא" : "—"]]]);
     out.push(["לחברים חדשים ב-AB", [[l("heard"), many(f.heard, f.heardOther)], [l("recommender"), f.recommender || "—"], [l("hours"), f.hours || "—"], ...want, [l("wantIstqb"), many(f.wantIstqb, f.wantIstqbOther)]]]);
   } else {
-    out.push(["למחדשי חברות ב-AB", [[l("prevItcb"), many(f.prevItcb, f.prevItcbOther)], [l("prevIstqb"), many(f.prevIstqb, f.prevIstqbOther)], ...want, [l("contribute"), f.contribute || "—"]]]);
+    out.push(["למחדשי חברות ב-AB", [[l("prevItcb"), many(f.prevItcb.map((x) => (f.prevNotes?.[x] ? `${x}: ${f.prevNotes[x]}` : x)), f.prevItcbOther)], ...(f.logged ? [["פעילויות רשומות במערכת (שנה אחרונה)", f.logged.map((x) => `${heDate(x.d)} · ${x.title}${x.hours ? ` (${x.hours} שעות)` : ""}`).join("\n") || "לא נרשמו"] as [string, string]] : []), [l("prevIstqb"), many(f.prevIstqb, f.prevIstqbOther)], ...want, [l("contribute"), f.contribute || "—"]]]);
   }
   if (f.x?.length) out.push(["שאלות נוספות", f.x.map((q): [string, string] => [q.label, (Array.isArray(q.v) ? q.v.join("\n") : q.v) || "—"])]);
   out.push(["התחייבות", [[l("commit"), f.commit ? "מאשר/ת" : "לא אושר"]]]);

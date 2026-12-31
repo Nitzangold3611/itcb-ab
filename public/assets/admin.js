@@ -10,8 +10,24 @@ const REC = { yes: 'ממליץ/ה לקבל', no: 'לא ממליץ/ה לקבל', 
 function stageOf(a) { const r = a.review || { recs: [] }, d1 = !!r.s1, d2 = r.recs.length > 0, d3 = !!r.s3; return { r, d1, d2, d3, now: !d1 ? 1 : !d2 ? 2 : !d3 ? 3 : 4 }; }
 const STAGE = ['', 'שלב 1: משוב מנהל/ת', 'שלב 2: ראיון בזום', 'שלב 3: הצבעת ה-EB', 'ממתינה להחלטה סופית'];
 const MANIFEST = { map: (fn) => MANIFEST0.map((m, i) => fn(D.config.fields?.['m' + (i + 1)]?.label || m, i)) }; // manifest headings as set in the settings
-let me, D = { apps: [], vols: [], config: {}, mail: false, today: '' }, tab = 'apps', filter = 'open', vfilter = 'all', q = '';
+let me, D = { apps: [], vols: [], acts: [], logins: {}, config: {}, mail: false, today: '' }, tab = 'apps', filter = 'open', vfilter = 'all', q = '';
 
+const TERM = () => ({ 1: 'שנה', 2: 'שנתיים' })[D.config.term] || D.config.term + ' שנים';
+/** Everything on record for one member: volunteering noted on the card, and activities they were assigned to. Same rules as on the server. */
+function doneBy(v) { const out = v.events.filter((e) => e.type === 'volunteered').map((e) => ({ d: e.d, title: e.title, hours: e.hours, ev: e }));
+  for (const a of D.acts) { if (!a.members.includes(v.id) || !['done', 'active'].includes(a.status)) continue; const d = a.status === 'done' ? a.actEnd || a.planEnd || a.actStart || a.planStart : a.actStart || a.planStart; if (d && d <= D.today) out.push({ d, title: [a.title, a.item || a.cat].filter(Boolean).join(' · '), hours: a.hours, act: a.id }); }
+  return out.sort((x, y) => y.d.localeCompare(x.d)); }
+const mon = (a, b) => (Date.parse(b) - Date.parse(a)) / (30.4375 * 864e5);
+const COLOR = { green: ['#0b6b3a', 'ירוק'], blue: ['#1d4ed8', 'כחול'], yellow: ['#b58900', 'צהוב'], red: ['#b3261e', 'אדום'], off: ['#9aa0c2', 'לא פעיל'] };
+/** The colour of a membership: green active lately, blue / yellow a while with nothing on record, red about to end or ended. */
+function health(v) { const done = doneBy(v), last = done[0]?.d || null, renewed = v.events.filter((e) => e.type === 'renewed' && e.d <= D.today).map((e) => e.d).sort().pop(), h = D.config.health;
+  const from = last || (renewed && renewed > v.since ? renewed : v.since), idle = Math.max(0, mon(from, D.today)), left = mon(D.today, v.until), m = (n) => (n < 1 ? 'פחות מחודש' : n < 1.5 ? 'חודש' : Math.round(n) + ' חודשים');
+  if (v.inactive) return { c: 'off', t: 'לא פעיל/ה', last };
+  if (left < 0) return { c: 'red', t: 'החברות פגה. צריך לחדש', last };
+  if (left <= h.red) return { c: 'red', t: `החברות מסתיימת בעוד ${m(left)}. זה הזמן לחדש`, last };
+  const what = last ? `הפעילות האחרונה הייתה לפני ${m(idle)}` : `עוד לא נרשמה פעילות, ${m(idle)} מאז ${renewed && renewed > v.since ? 'החידוש' : 'ההצטרפות'}`;
+  return { c: idle >= h.yellow ? 'yellow' : idle >= h.blue ? 'blue' : 'green', t: what, last }; }
+const dot = (h) => `<span class="hdot" style="background:${COLOR[h.c][0]}" title="${COLOR[h.c][1]}: ${E(h.t)}"></span>`;
 const plus = (d, days) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + days); return x.toISOString().slice(0, 10); };
 /** Membership state of a card, from its dates. */
 const vst = (v) => (v.inactive ? ['off', 'לא פעיל'] : v.until < D.today ? ['expired', 'פג תוקף'] : v.until <= plus(D.today, 30) ? ['soon', 'לחידוש בקרוב'] : ['active', 'פעיל']);
@@ -45,13 +61,13 @@ const open = (html) => { dlg.innerHTML = html; if (!dlg.open) dlg.showModal(); d
 dlg.addEventListener('click', (e) => { if (e.target === dlg || e.target.closest('[data-x]')) dlg.close(); });
 
 async function load() { D = await api('admin/all'); draw(); }
-const TABS = [['apps', 'בקשות'], ['vols', 'מתנדבים'], ['settings', 'הגדרות'], ['users', 'מנהלים']];
+const TABS = [['apps', 'בקשות'], ['vols', 'מתנדבים'], ['acts', 'פעילויות'], ['settings', 'הגדרות'], ['users', 'מנהלים']];
 function draw() {
   const waiting = D.apps.filter((a) => ['new', 'review', 'missing'].includes(a.st)).length, act = D.vols.filter((v) => ['active', 'soon'].includes(vst(v)[0])).length, soon = D.vols.filter((v) => ['soon', 'expired'].includes(vst(v)[0])).length;
   app.innerHTML = `<div class="stats"><div class="stat"><b>${waiting}</b><span>בקשות בטיפול</span></div><div class="stat"><b>${act}</b><span>מתנדבים פעילים</span></div><div class="stat"><b>${soon}</b><span>ממתינים לחידוש</span></div></div>
 <div class="tabs">${TABS.map(([k, t]) => `<button data-tab="${k}" aria-pressed="${tab === k}">${t}${k === 'apps' && waiting ? ` (${waiting})` : ''}</button>`).join('')}</div><div id="view"></div>`;
   app.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { tab = b.dataset.tab; draw(); }));
-  ({ apps: drawApps, vols: drawVols, settings: drawSettings, users: drawUsers })[tab]();
+  ({ apps: drawApps, vols: drawVols, acts: drawActs, settings: drawSettings, users: drawUsers })[tab]();
 }
 
 // ---------- requests ----------
@@ -91,7 +107,7 @@ ${flow}
 ${done ? '' : `<div class="blk"><h3>${isNew ? 'סטטוס אחר' : 'שינוי סטטוס'}</h3><div class="inline"><label>סטטוס חדש<select id="st">${next.filter((s) => !isNew || !['approved', 'rejected'].includes(s)).map((s) => `<option value="${s}">${ST[s]}${s === 'approved' ? (a.volId || D.vols.some((v) => v.email === f.email) ? ' (מעדכן את הכרטיס הקיים)' : ' (פותח כרטיס מתנדב)') : ''}</option>`).join('')}</select></label><label style="grid-column:span 2">הערה<input id="stNote" maxlength="2000"></label><label class="tick" id="nfBox"><input type="checkbox" id="nf" ${D.mail ? 'checked' : 'disabled'}><span>לשלוח מייל למועמד/ת</span></label><button class="go" data-do="status">עדכון</button></div></div>`}
 <div class="blk"><h3>פרטים</h3>${dl([['מקום עבודה נוכחי', f.work], ['תפקיד', f.role], ['דוא"ל', f.email], ['טלפון נייד', f.phone], ['שנת הצטרפות ל-AB', f.joinYear], isNew && ['ממליץ', f.recommender], isNew && ['השקעת זמן שבועית', f.hours], isNew && ['מהיכן שמע/ה על ITCB', many(f.heard, f.heardOther)]])}</div>
 ${isNew ? `<div class="blk"><h3>מניפסט</h3>${dl([...MANIFEST.map((m, i) => [`${i + 1}. ${m}`, f['m' + (i + 1)]]), ['6. תעודת הסמכה של ISTQB', f.cert === 'yes' ? 'כן: ' + f.certWhich : 'לא']])}</div>` : ''}
-<div class="blk"><h3>פעילויות</h3>${dl([!isNew && ['קודמות ב-ITCB', many(f.prevItcb, f.prevItcbOther)], !isNew && ['קודמות ב-ISTQB', many(f.prevIstqb, f.prevIstqbOther)], ['רצויות ב-ITCB', many(f.wantItcb, f.wantItcbOther)], (f.wantExtra || []).length && ['פעילויות אקסטרה', f.wantExtra.join('\n')], isNew && ['רצויות ב-ISTQB', many(f.wantIstqb, f.wantIstqbOther)], !isNew && ['היכן לתרום', f.contribute], ['התחייבות', f.commit ? 'מאשר/ת' : 'לא אושר']])}</div>
+<div class="blk"><h3>פעילויות</h3>${dl([!isNew && ['קודמות ב-ITCB', many((f.prevItcb || []).map((x) => (f.prevNotes?.[x] ? `${x}: ${f.prevNotes[x]}` : x)), f.prevItcbOther)], !isNew && f.logged && ['פעילויות רשומות במערכת (שנה אחרונה)', f.logged.map((x) => `${heDate(x.d)} · ${x.title}${x.hours ? ` (${x.hours} שעות)` : ''}`).join('\n') || 'לא נרשמו'], !isNew && ['קודמות ב-ISTQB', many(f.prevIstqb, f.prevIstqbOther)], ['רצויות ב-ITCB', many(f.wantItcb, f.wantItcbOther)], (f.wantExtra || []).length && ['פעילויות אקסטרה', f.wantExtra.join('\n')], isNew && ['רצויות ב-ISTQB', many(f.wantIstqb, f.wantIstqbOther)], !isNew && ['היכן לתרום', f.contribute], ['התחייבות', f.commit ? 'מאשר/ת' : 'לא אושר']])}</div>
 ${(f.x || []).length ? `<div class="blk"><h3>שאלות נוספות</h3>${dl(f.x.map((q) => [q.label, Array.isArray(q.v) ? q.v.join('\n') : q.v]))}</div>` : ''}
 <div class="blk"><h3>קבצים מצורפים</h3>${a.files.length ? a.files.map((x) => `<div class="doc"><div><b>${E(x.label)}</b><br>${fileLink(x)}</div></div>`).join('') : '<p class="note">לא צורפו קבצים.</p>'}</div>
 <div class="blk"><h3>היסטוריית הבקשה</h3><ul class="tl">${[...a.log].reverse().map((l) => `<li><time>${heTime(l.t)} · ${E(l.who)}</time><b>${E(l.a)}</b>${l.note ? `<small>${E(l.note)}</small>` : ''}</li>`).join('')}</ul>
@@ -126,7 +142,7 @@ function drawVols() {
   const list = D.vols.filter(f[2]).filter((v) => !s || `${v.first} ${v.last} ${v.email} ${v.work} ${v.phone}`.toLowerCase().includes(s)).sort((a, b) => (a.first + a.last).localeCompare(b.first + b.last, 'he'));
   $('view').innerHTML = `<div class="head"><div class="chips">${VF.map(([k, t, fn]) => `<button data-f="${k}" aria-pressed="${vfilter === k}">${t} (${D.vols.filter(fn).length})</button>`).join('')}</div><div class="acts"><button class="go sm" id="addV">הוספת מתנדב</button><button class="sm" id="impV">ייבוא מ-Excel</button><button class="sm" id="actV">עדכון רשימת הפעילים</button><button class="sm" id="expV">ייצוא ל-CSV</button></div></div>
 <label class="note" style="display:block;margin-bottom:12px">חיפוש<input id="q" type="search" value="${E(q)}" placeholder="שם, מייל, מקום עבודה"></label>
-<div class="card" id="vl">${list.length ? list.map((v) => { const [c, t] = vst(v); return `<button class="item" data-vol="${v.id}"><b>${E(v.first)} ${E(v.last)}</b><span class="pill ${c}">${t}</span><span class="meta">${E([v.role, v.work].filter(Boolean).join(', ') || 'ללא פרטי עבודה')} · חבר/ה מ-${heDate(v.since)} · בתוקף עד ${heDate(v.until)}</span></button>`; }).join('') : `<p class="empty">${D.vols.length ? 'אין מתנדבים שמתאימים לסינון.' : 'עוד אין כרטיסי מתנדבים. כרטיס נפתח כשמאשרים בקשה, ואפשר גם להוסיף ידנית או לייבא מ-Excel.'}</p>`}</div>`;
+<div class="card" id="vl">${list.length ? list.map((v) => { const [c, t] = vst(v); return `<button class="item" data-vol="${v.id}"><b>${dot(health(v))} ${E(v.first)} ${E(v.last)}</b><span class="pill ${c}">${t}</span><span class="meta">${E([v.role, v.work].filter(Boolean).join(', ') || 'ללא פרטי עבודה')} · חבר/ה מ-${heDate(v.since)} · בתוקף עד ${heDate(v.until)}</span></button>`; }).join('') : `<p class="empty">${D.vols.length ? 'אין מתנדבים שמתאימים לסינון.' : 'עוד אין כרטיסי מתנדבים. כרטיס נפתח כשמאשרים בקשה, ואפשר גם להוסיף ידנית או לייבא מ-Excel.'}</p>`}</div>`;
   $('view').querySelectorAll('[data-f]').forEach((b) => (b.onclick = () => { vfilter = b.dataset.f; drawVols(); }));
   $('view').querySelectorAll('[data-vol]').forEach((b) => (b.onclick = () => showVol(b.dataset.vol)));
   $('q').oninput = (e) => { q = e.target.value; const at = e.target.selectionStart; drawVols(); $('q').focus(); $('q').setSelectionRange(at, at); };
@@ -136,12 +152,14 @@ function drawVols() {
 const setVol = (v) => { const i = D.vols.findIndex((x) => x.id === v.id); i < 0 ? D.vols.push(v) : (D.vols[i] = v); draw(); };
 function showVol(id) {
   const v = D.vols.find((x) => x.id === id), [c, t] = vst(v), u = 'admin/vols/' + id;
-  const evs = [...v.events].sort((a, b) => b.d.localeCompare(a.d) || b.at - a.at), hrs = v.events.reduce((s, e) => s + (e.hours || 0), 0), acts = v.events.filter((e) => e.type === 'volunteered').length, renews = v.events.filter((e) => e.type === 'renewed').length;
+  const evs = [...v.events].sort((a, b) => b.d.localeCompare(a.d) || b.at - a.at), done = doneBy(v), H = health(v), L = D.logins[id], hrs = done.reduce((s, e) => s + (e.hours || 0), 0), acts = done.length, renews = v.events.filter((e) => e.type === 'renewed').length;
   const apps = D.apps.filter((a) => a.volId === id);
   open(`<div class="head"><div><h2 id="dt">${E(v.first)} ${E(v.last)}</h2><p class="note">${E([v.role, v.work].filter(Boolean).join(', '))}</p></div><span class="pill ${c}">${t}</span></div>
+<p class="hbar" style="border-color:${COLOR[H.c][0]}">${dot(H)} <b>${COLOR[H.c][1]}</b> · ${E(H.t)}</p>
 <div class="stats"><div class="stat"><b>${heDate(v.since)}</b><span>חבר/ה בארגון מתאריך</span></div><div class="stat"><b>${heDate(v.until)}</b><span>החברות בתוקף עד</span></div><div class="stat"><b>${renews}</b><span>חידושי חברות</span></div><div class="stat"><b>${acts}</b><span>התנדבויות${hrs ? ` · ${hrs} שעות` : ''}</span></div></div>
-<div class="acts"><button class="sm go" data-do="edit">עריכת פרטים</button><button class="sm" data-do="renewBox">חידוש חברות</button><button class="sm" data-do="link">העתקת קישור חידוש אישי</button><button class="sm" data-do="invite" ${D.mail && v.email ? '' : 'disabled'}>שליחת בקשת חידוש במייל</button></div>
-<div id="renewBox" hidden class="inline"><label>תאריך החידוש<input id="rd" type="date" value="${D.today}"></label><label style="grid-column:span 2">הערה<input id="rn" maxlength="600"></label><button class="go" data-do="renew">חידוש לשנה</button><p class="note" style="grid-column:1/-1">החברות תוארך בשנה מתום התוקף הנוכחי. אם התוקף כבר פג, בשנה מתאריך החידוש.</p></div>
+<div class="acts"><button class="sm go" data-do="edit">עריכת פרטים</button><button class="sm" data-do="renewBox">חידוש חברות</button><button class="sm" data-do="link">העתקת קישור חידוש אישי</button><button class="sm" data-do="login" ${v.email && !v.inactive ? '' : 'disabled'}>${L?.set ? 'קישור לסיסמה חדשה (אזור אישי)' : 'הזמנה לאזור האישי'}</button><button class="sm" data-do="invite" ${D.mail && v.email ? '' : 'disabled'}>שליחת בקשת חידוש במייל</button></div>
+<p class="note" style="margin-top:8px">אזור אישי: ${L?.set ? `פעיל${L.lastLogin ? ', כניסה אחרונה ' + heTime(L.lastLogin) : ''}` : L?.invited ? `הוזמן/ה ${heTime(L.invited)}, עוד לא נבחרה סיסמה` : 'עוד לא הוזמן/ה'}</p><div id="loginBox" hidden class="inline" style="grid-template-columns:minmax(0,1fr)"></div>
+<div id="renewBox" hidden class="inline"><label>תאריך החידוש<input id="rd" type="date" value="${D.today}"></label><label style="grid-column:span 2">הערה<input id="rn" maxlength="600"></label><button class="go" data-do="renew">חידוש החברות</button><p class="note" style="grid-column:1/-1">החברות תוארך ב${TERM()} מתום התוקף הנוכחי. אם התוקף כבר פג, ב${TERM()} מתאריך החידוש.</p></div>
 <p class="bad" role="alert"></p>
 <div class="blk"><h3>פרטים</h3>${dl([['דוא"ל', v.email], ['טלפון נייד', v.phone], ['השקעת זמן שבועית', v.hours], ['ממליץ', v.recommender], ['הסמכת ISTQB', v.cert], ['פעילויות רצויות ב-ITCB', v.wantItcb.join('\n')], ['פעילויות רצויות ב-ISTQB', v.wantIstqb.join('\n')], ['הערות', v.notes]])}</div>
 ${v.manifest.length ? `<details class="blk"><summary><b>מניפסט</b></summary>${dl(MANIFEST.map((m, i) => [`${i + 1}. ${m}`, v.manifest[i]]))}</details>` : ''}
@@ -149,19 +167,23 @@ ${v.manifest.length ? `<details class="blk"><summary><b>מניפסט</b></summar
 <div class="inline"><label>קובץ (עד 4MB)<input id="df" type="file" accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,.xlsx,.txt"></label><label>סוג<select id="dc">${D.config.docCats.map((x) => `<option>${E(x)}</option>`).join('')}</select></label><label>תיאור<input id="dn" maxlength="300"></label><button class="go" data-do="doc">העלאת מסמך</button></div></div>
 <div class="blk"><h3>השתלשלות העניינים</h3>
 <div class="inline"><label>מה לרשום?<select id="et"><option value="volunteered">התנדבות בפעילות</option><option value="note">הערה</option></select></label><label>תאריך<input id="ed" type="date" value="${D.today}" max="${plus(D.today, 366)}"></label><label id="etBox">פעילות<input id="ett" list="actList" maxlength="160"><datalist id="actList">${D.config.wantItcb.map((x) => `<option value="${E(x)}">`).join('')}</datalist></label><label id="ehBox">שעות<input id="eh" type="number" min="0" max="500" step="0.5" inputmode="decimal"></label><label style="grid-column:1/-1">פירוט<input id="en" maxlength="600"></label><button class="go" data-do="event">הוספה</button></div>
-<ul class="tl">${evs.map((e) => `<li class="${e.type}"><time>${heDate(e.d)} · ${EV[e.type]}${e.who ? ' · ' + E(e.who) : ''}</time><b>${E(e.title)}</b>${e.hours ? ` <span class="pill">${e.hours} שעות</span>` : ''}${['volunteered', 'note'].includes(e.type) ? `<button class="x" data-ev="${e.id}">מחיקה</button>` : ''}${e.note ? `<small>${E(e.note)}</small>` : ''}</li>`).join('')}</ul></div>
+<ul class="tl">${[...evs, ...done.filter((x) => x.act).map((x) => ({ id: x.act, d: x.d, type: 'volunteered', title: x.title, hours: x.hours, who: 'מודול הפעילויות', at: 0, mod: 1 }))].sort((a, b) => b.d.localeCompare(a.d) || b.at - a.at).map((e) => `<li class="${e.type}"><time>${heDate(e.d)} · ${EV[e.type]}${e.who ? ' · ' + E(e.who) : ''}</time><b>${E(e.title)}</b>${e.hours ? ` <span class="pill">${e.hours} שעות</span>` : ''}${e.mod ? `<button class="x" style="color:var(--navy)" data-act="${e.id}">לפעילות</button>` : ['volunteered', 'note'].includes(e.type) ? `<button class="x" data-ev="${e.id}">מחיקה</button>` : ''}${e.note ? `<small>${E(e.note)}</small>` : ''}</li>`).join('')}</ul></div>
 ${apps.length ? `<div class="blk"><h3>טפסים שהוגשו</h3>${apps.sort((a, b) => b.created - a.created).map((a) => `<button class="item" data-app="${a.id}"><b>${KIND[a.kind]}</b><span class="pill ${a.st}">${ST[a.st]}</span><span class="meta">הוגש ${heTime(a.created)}</span></button>`).join('')}</div>` : ''}
 <div class="acts" style="margin-top:22px"><button data-x>סגירה</button><button class="danger" data-do="del">מחיקת הכרטיס וכל המסמכים</button></div>`);
   const put = (r) => { setVol(r.vol); showVol(id); };
   $('et').onchange = () => { const n = $('et').value === 'note'; $('ehBox').hidden = n; $('etBox').firstChild.textContent = n ? 'הערה' : 'פעילות'; };
   dlg.querySelectorAll('[data-app]').forEach((b) => (b.onclick = () => showApp(b.dataset.app)));
   dlg.querySelectorAll('[data-doc]').forEach((b) => (b.onclick = () => armed(b) && busy(b, async () => put(await api(`${u}/docs/${b.dataset.doc}`, 'DELETE')))));
+  dlg.querySelectorAll('[data-act]').forEach((b) => (b.onclick = () => editAct(D.acts.find((a) => a.id === b.dataset.act))));
   dlg.querySelectorAll('[data-ev]').forEach((b) => (b.onclick = () => busy(b, async () => put(await api(`${u}/events/${b.dataset.ev}`, 'DELETE')))));
   dlg.querySelectorAll('[data-do]').forEach((b) => (b.onclick = () => busy(b, async () => {
     const k = b.dataset.do;
     if (k === 'edit') editVol(v);
     if (k === 'renewBox') $('renewBox').hidden = !$('renewBox').hidden;
     if (k === 'renew') { put(await api(u + '/events', 'POST', { type: 'renewed', d: $('rd').value, note: $('rn').value })); toast('החברות חודשה'); }
+    if (k === 'login') { const r = await api(u + '/login-invite', 'POST', {}); D.logins[id] = r.login; setVol(r.vol); showVol(id); const box = $('loginBox'); box.hidden = false;
+      box.innerHTML = `<p><b>${r.sent ? 'ההזמנה נשלחה במייל אל ' + E(v.email) + '.' : 'המייל לא נשלח: ' + E(r.warn) + '.'}</b> אפשר גם להעביר את הקישור בעצמך. הוא עובד פעם אחת, ומוביל לבחירת סיסמה:</p><input id="ll" dir="ltr" readonly value="${E(r.link)}"><div class="acts"><button class="sm go" id="lc">העתקת הקישור</button></div>`;
+      $('lc').onclick = () => navigator.clipboard.writeText(r.link).then(() => toast('הקישור הועתק'), () => $('ll').select()); box.scrollIntoView({ block: 'center' }); }
     if (k === 'link') { const { link } = await api(u + '/link'); navigator.clipboard.writeText(link).then(() => toast('קישור החידוש האישי הועתק'), () => prompt('קישור החידוש האישי:', link)); }
     if (k === 'invite') { put(await api(u + '/invite', 'POST', {})); toast('בקשת החידוש נשלחה אל ' + v.email); }
     if (k === 'doc') { const file = await fileOf($('df')); if (!file) throw new Error('צריך לבחור קובץ'); put(await api(u + '/docs', 'POST', { file, cat: $('dc').value, note: $('dn').value })); toast('המסמך הועלה'); }
@@ -181,7 +203,7 @@ function editVol(v) {
 <label class="w">פעילויות רצויות ב-ITCB (שורה לכל פעילות)<textarea id="v_want" rows="3">${E((v?.wantItcb || []).join('\n'))}</textarea></label>
 <label class="w">הערות<textarea id="v_notes" rows="3" maxlength="4000">${g('notes')}</textarea></label>
 <label class="tick w"><input type="checkbox" id="v_inactive" ${v?.inactive ? 'checked' : ''}><span>לא פעיל/ה (עזב/ה את הקבוצה)</span></label></div>
-${v ? '' : '<p class="note" style="margin-top:8px">בלי תאריך תוקף, החברות תהיה בתוקף שנה מתאריך ההצטרפות.</p>'}
+${v ? '' : '<p class="note" style="margin-top:8px">בלי תאריך תוקף, החברות תהיה בתוקף ${TERM()} מתאריך ההצטרפות.</p>'}
 <p class="bad" role="alert"></p><div class="acts"><button class="go">שמירה</button><button type="button" id="vx">ביטול</button></div></form>`);
   $('vx').onclick = () => (v ? showVol(v.id) : dlg.close());
   $('vf').onsubmit = async (e) => { e.preventDefault(); const b = Object.fromEntries(['first', 'last', 'email', 'phone', 'work', 'role', 'since', 'until', 'hours', 'cert', 'recommender', 'notes'].map((k) => [k, $('v_' + k).value.trim()])); b.inactive = $('v_inactive').checked; b.wantItcb = $('v_want').value.split('\n').map((x) => x.trim()).filter(Boolean); if (v) b.wantIstqb = v.wantIstqb;
@@ -196,6 +218,37 @@ function activeList() {
   $('ag').onclick = () => busy($('ag'), async () => { dlg.querySelector('.bad').textContent = ''; const active = list();
     if (checked !== active.join('|')) { const r = await api('admin/active', 'POST', { active, dry: true }); checked = active.join('|'); $('ap').innerHTML = `<p style="margin-top:10px"><b>${r.active} יישארו פעילים, ${r.off} יסומנו "לא פעיל".</b></p>${r.missing.length ? `<p class="warnbox" style="margin-top:8px">לא נמצא כרטיס עבור: ${r.missing.map(E).join(', ')}</p>` : ''}`; $('ag').textContent = 'אישור ועדכון'; return; }
     const r = await api('admin/active', 'POST', { active }); await load(); dlg.close(); toast(`עודכן: ${r.active} פעילים, ${r.off} לא פעילים`); });
+}
+
+// ---------- activities ----------
+const AST = { planned: 'מתוכננת', active: 'בביצוע', done: 'הסתיימה', cancelled: 'בוטלה' }, ACL = { planned: 'review', active: 'new', done: 'approved', cancelled: 'cancelled' };
+let afilter = 'all';
+function drawActs() {
+  const name = (id) => { const v = D.vols.find((x) => x.id === id); return v ? `${v.first} ${v.last}` : null; }, when = (a) => a.actStart || a.planStart || '';
+  const list = D.acts.filter((a) => afilter === 'all' || a.status === afilter).sort((a, b) => when(b).localeCompare(when(a)) || b.created - a.created);
+  $('view').innerHTML = `<div class="head"><div class="chips">${[['all', 'הכול'], ...Object.entries(AST)].map(([k, t]) => `<button data-f="${k}" aria-pressed="${afilter === k}">${t} (${D.acts.filter((a) => k === 'all' || a.status === k).length})</button>`).join('')}</div><div class="acts"><button class="go sm" id="addA">פעילות חדשה</button></div></div>
+<div class="card">${list.length ? list.map((a) => `<button class="item" data-a="${a.id}"><b>${E(a.title)}</b><span class="pill ${ACL[a.status]}">${AST[a.status]}</span><span class="meta">${E([a.cat, a.item].filter(Boolean).join(' · ') || 'ללא קטגוריה')} · ${when(a) ? heDate(when(a)) + (a.actEnd || a.planEnd ? ' עד ' + heDate(a.actEnd || a.planEnd) : '') : 'בלי תאריך'} · ${a.members.map(name).filter(Boolean).join(', ') || 'אין משובצים'}</span></button>`).join('') : `<p class="empty">${D.acts.length ? 'אין פעילויות בסינון הזה.' : 'עוד אין פעילויות. פעילות שמסתיימת נרשמת אוטומטית לכל מי ששובץ אליה, ומשפיעה על צבע החברות ועל טופס החידוש שלו.'}</p>`}</div>`;
+  $('view').querySelectorAll('[data-f]').forEach((b) => (b.onclick = () => { afilter = b.dataset.f; drawActs(); }));
+  $('view').querySelectorAll('[data-a]').forEach((b) => (b.onclick = () => editAct(D.acts.find((a) => a.id === b.dataset.a))));
+  $('addA').onclick = () => editAct(null);
+}
+function editAct(a) {
+  const g = (k) => E(a?.[k] ?? ''), cats = D.config.cats, vols = D.vols.filter((v) => !v.inactive || a?.members.includes(v.id)).sort((x, y) => (x.first + x.last).localeCompare(y.first + y.last, 'he'));
+  const items = (c) => `<option value="">בחירה</option>${(c === 'פעילויות אקסטרה' ? D.config.extras : cats.find((x) => x.name === c)?.items || []).map((i) => `<option ${a?.item === i ? 'selected' : ''}>${E(i)}</option>`).join('')}`;
+  open(`<h2 id="dt">${a ? 'עריכת פעילות' : 'פעילות חדשה'}</h2><form id="af" style="margin-top:16px"><div class="fg">
+<label class="w">שם הפעילות *<input id="a_title" required maxlength="160" value="${g('title')}" placeholder="למשל: כתיבת שאלות לבחינת CTFL, מחזור אביב"></label>
+<label>קטגוריה<select id="a_cat"><option value="">ללא</option>${[...cats.map((c) => c.name), 'פעילויות אקסטרה'].map((n) => `<option ${a?.cat === n ? 'selected' : ''}>${E(n)}</option>`).join('')}</select></label><label>תחום<select id="a_item">${items(a?.cat)}</select></label>
+<label>התחלה מתוכננת<input id="a_planStart" type="date" value="${g('planStart')}"></label><label>סיום מתוכנן<input id="a_planEnd" type="date" value="${g('planEnd')}"></label>
+<label>התחלה בפועל<input id="a_actStart" type="date" value="${g('actStart')}"></label><label>סיום בפועל<input id="a_actEnd" type="date" value="${g('actEnd')}"></label>
+<label>סטטוס<select id="a_status">${Object.entries(AST).map(([k, t]) => `<option value="${k}" ${(a?.status || 'planned') === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><label>שעות לכל משתתף (לא חובה)<input id="a_hours" type="number" min="0" max="1000" step="0.5" inputmode="decimal" value="${a?.hours || ''}"></label>
+<fieldset class="w"><legend>מי משובץ?</legend><div class="pick">${vols.map((v) => `<label class="tick"><input type="checkbox" name="a_m" value="${v.id}" ${a?.members.includes(v.id) ? 'checked' : ''}><span>${E(v.first)} ${E(v.last)}</span></label>`).join('') || '<p class="note">אין עדיין כרטיסי מתנדבים.</p>'}</div></fieldset>
+<label class="w">הערות<textarea id="a_notes" rows="3" maxlength="2000">${g('notes')}</textarea></label></div>
+<p class="note" style="margin-top:8px">כשהסטטוס הוא "בביצוע" או "הסתיימה", הפעילות נרשמת לכל המשובצים: בכרטיס, באזור האישי, בצבע החברות ובטופס החידוש.</p>
+<p class="bad" role="alert"></p><div class="acts"><button class="go">שמירה</button><button type="button" data-x>ביטול</button>${a ? '<button type="button" class="danger" id="a_del">מחיקת הפעילות</button>' : ''}</div></form>`);
+  $('a_cat').onchange = () => ($('a_item').innerHTML = items($('a_cat').value));
+  $('af').onsubmit = async (e) => { e.preventDefault(); const b = Object.fromEntries(['title', 'cat', 'item', 'planStart', 'planEnd', 'actStart', 'actEnd', 'status', 'hours', 'notes'].map((k) => [k, $('a_' + k).value.trim()])); b.members = [...dlg.querySelectorAll('[name=a_m]:checked')].map((x) => x.value);
+    try { const r = a ? await api('admin/acts/' + a.id, 'PUT', b) : await api('admin/acts', 'POST', b); const i = D.acts.findIndex((x) => x.id === r.act.id); i < 0 ? D.acts.push(r.act) : (D.acts[i] = r.act); dlg.close(); tab = 'acts'; draw(); toast(a ? 'הפעילות עודכנה' : 'הפעילות נוספה'); } catch (x) { $('af').querySelector('.bad').textContent = x.message; } };
+  if (a) $('a_del').onclick = () => armed($('a_del')) && busy($('a_del'), async () => { await api('admin/acts/' + a.id, 'DELETE'); D.acts = D.acts.filter((x) => x.id !== a.id); dlg.close(); draw(); toast('הפעילות נמחקה'); });
 }
 
 // ---------- import of existing members ----------
@@ -219,7 +272,7 @@ function importer() {
     if (!rows.length) throw new Error('בקובץ אין תשובות');
     mode = 'forms'; const people = new Set(rows.map((r) => r.email.toLowerCase() || r.first + r.last)).size, years = [...new Set(rows.map((r) => r.d.slice(0, 4)))].sort();
     $('prev').innerHTML = `<p style="margin:12px 0 6px"><b>זוהה גיליון התשובות של Google Forms:</b> ${rows.length} תשובות של כ-${people} אנשים, מהשנים ${years[0]}–${years.at(-1)}.</p><p class="note">כל תשובה תיכנס כבקשה מאושרת, ולכל אדם ייפתח כרטיס אחד עם ההיסטוריה שלו לפי שנים. קו"ח ומניפסט יופיעו כקישורים ל-Google Drive.</p>
-<label style="margin-top:12px">עד מתי החברות בתוקף, לפי הטופס האחרון של כל אחד?<select id="rule"><option value="date">תאריך אחד לכל החברים הנוכחיים</option><option value="old">לפי הכלל הישן: עד סוף השנה שאחרי הטופס (שנתיים קלנדריות)</option><option value="year">לפי הכלל החדש: שנה מיום הטופס</option></select></label><label id="untilBox" style="margin-top:10px">החברות בתוקף עד<input id="until" type="date" value="2027-01-31"></label><p class="note" id="untilNote">מי שהטופס האחרון שלו מ-2022–2023 ולא חידש יסומן "פג תוקף".</p>
+<label style="margin-top:12px">עד מתי החברות בתוקף, לפי הטופס האחרון של כל אחד?<select id="rule"><option value="date">תאריך אחד לכל החברים הנוכחיים</option><option value="old">עד סוף השנה שאחרי הטופס (שנתיים קלנדריות)</option><option value="year">תקופת חברות מלאה (${TERM()}) מיום הטופס</option></select></label><label id="untilBox" style="margin-top:10px">החברות בתוקף עד<input id="until" type="date" value="2027-01-31"></label><p class="note" id="untilNote">מי שהטופס האחרון שלו מ-2022–2023 ולא חידש יסומן "פג תוקף".</p>
 <label style="margin-top:12px">מי פעיל היום? (לא חובה: מייל או שם מלא בכל שורה. כל השאר יסומנו "לא פעיל", והכרטיס וההיסטוריה שלהם נשמרים)<textarea id="active" rows="4" dir="auto"></textarea></label>
 <div class="scroll" style="margin-top:10px"><table><thead><tr><th>תאריך</th><th>שם</th><th>סוג</th><th>שנת הצטרפות</th></tr></thead><tbody>${rows.slice(0, 6).map((r) => `<tr><td>${E(heDate(r.d))}</td><td>${E(r.first)} ${E(r.last)}</td><td>${r.kind === 'new' ? 'מועמדות ראשונה' : 'חידוש'}</td><td>${E(r.joinYear)}</td></tr>`).join('')}</tbody></table></div>`;
     $('rule').onchange = () => { $('untilBox').hidden = $('untilNote').hidden = $('rule').value !== 'date'; };
@@ -235,7 +288,7 @@ function importer() {
       if (at.since < 0) throw new Error('לא מצאנו עמודה של תאריך הצטרפות');
       if (at.first < 0 && at.name < 0) throw new Error('לא מצאנו עמודה של שם');
       rows = t.slice(1).map((r) => { const g = (k) => (at[k] >= 0 ? String(r[at[k]] instanceof Date ? asDate(r[at[k]]) : r[at[k]] ?? '').trim() : ''); let first = g('first'), last = g('last'); if (!first && at.name >= 0) { const p = g('name').split(/\s+/); first = p.shift() || ''; last = p.join(' '); } return { first, last, email: g('email'), phone: g('phone'), work: g('work'), role: g('role'), since: asDate(at.since >= 0 ? r[at.since] : ''), until: asDate(at.until >= 0 ? r[at.until] : '') }; });
-      $('prev').innerHTML = `<p class="note" style="margin:12px 0 6px">${rows.length} שורות. תצוגה מקדימה:</p><div class="scroll"><table><thead><tr><th>שם</th><th>דוא"ל</th><th>הצטרפות</th><th>תוקף</th></tr></thead><tbody>${rows.slice(0, 8).map((r) => `<tr><td>${E(r.first)} ${E(r.last)}</td><td dir="ltr">${E(r.email)}</td><td>${E(heDate(r.since))}</td><td>${E(heDate(r.until) || 'שנה מההצטרפות')}</td></tr>`).join('')}</tbody></table></div>`; $('ig').disabled = false;
+      $('prev').innerHTML = `<p class="note" style="margin:12px 0 6px">${rows.length} שורות. תצוגה מקדימה:</p><div class="scroll"><table><thead><tr><th>שם</th><th>דוא"ל</th><th>הצטרפות</th><th>תוקף</th></tr></thead><tbody>${rows.slice(0, 8).map((r) => `<tr><td>${E(r.first)} ${E(r.last)}</td><td dir="ltr">${E(r.email)}</td><td>${E(heDate(r.since))}</td><td>${E(heDate(r.until) || TERM() + ' מההצטרפות')}</td></tr>`).join('')}</tbody></table></div>`; $('ig').disabled = false;
     } catch (e) { bad.textContent = e.message; } };
   $('ig').onclick = () => busy($('ig'), async () => {
     if (mode === 'forms') { const r = await api('admin/import-forms', 'POST', { rows, rule: $('rule').value, until: $('until').value, active: $('active').value.split('\n').map((x) => x.trim()).filter(Boolean) }); await load(); tab = 'vols'; draw(); return open(`<h2 id="dt">הייבוא הסתיים</h2><p class="sub">נכנסו ${r.added} תשובות. נפתחו ${r.cards} כרטיסים חדשים${r.updated ? ` ועודכנו ${r.updated} כרטיסים קיימים` : ''}. ${r.inactive ? `${r.inactive} סומנו "לא פעיל". ` : ''}${r.expired ? `ב-${r.expired} כרטיסים התוקף כבר פג, והם מסומנים "פג תוקף".` : ''}</p>${r.skipped.length ? `<p class="note" style="margin-top:10px">${r.skipped.length} שורות דולגו:</p><ul class="note">${r.skipped.map((x) => `<li>${E(x)}</li>`).join('')}</ul>` : ''}<div class="acts" style="margin-top:16px"><button data-x class="go">סגירה</button></div>`); }
@@ -243,11 +296,14 @@ function importer() {
 }
 
 // ---------- settings ----------
-const FIELD_ORDER = [['first', 'all', 1], ['last', 'all', 1], ['work', 'all'], ['role', 'all'], ['email', 'all', 1], ['phone', 'all'], ['kind', 'all', 1], ['joinYear', 'all'], ['wantItcb', 'all'], ['wantExtra', 'all'], ['commit', 'all'], ['m1', 'new'], ['m2', 'new'], ['m3', 'new'], ['m4', 'new'], ['m5', 'new'], ['cert', 'new'], ['heard', 'new'], ['recommender', 'new'], ['hours', 'new'], ['cv', 'new'], ['wantIstqb', 'new'], ['prevItcb', 'renew'], ['prevIstqb', 'renew'], ['contribute', 'renew']];
+const FIELD_ORDER = [['first', 'all', 1], ['last', 'all', 1], ['work', 'all'], ['role', 'all'], ['email', 'all', 1], ['phone', 'all'], ['kind', 'all', 1], ['joinYear', 'all'], ['wantItcb', 'all'], ['wantExtra', 'all'], ['commit', 'all'], ['m1', 'new'], ['m2', 'new'], ['m3', 'new'], ['m4', 'new'], ['m5', 'new'], ['cert', 'new'], ['heard', 'new'], ['recommender', 'new'], ['hours', 'new'], ['cv', 'new'], ['wantIstqb', 'new'], ['prevItcb', 'renew'], ['prevDetail', 'renew'], ['prevIstqb', 'renew'], ['contribute', 'renew']];
 const LISTS = [['hours', 'השקעת זמן שבועית'], ['heard', 'מהיכן שמעת על ITCB'], ['istqb', 'פעילויות ב-ISTQB'], ['commit', 'סעיפי ההתחייבות'], ['docCats', 'סוגי מסמכים בכרטיס']];
 function drawSettings() {
   const c = D.config;
   $('view').innerHTML = `<form id="sf"><div class="card"><h2>הטופס</h2><label class="tick q"><input type="checkbox" id="s_open" ${c.open ? 'checked' : ''}><span>הטופס פתוח להגשות</span></label>
+<div class="fg q"><label>תקופת חברות<select id="s_term">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${c.term === n ? 'selected' : ''}>${{ 1: 'שנה', 2: 'שנתיים' }[n] || n + ' שנים'}</option>`).join('')}</select></label><span></span>
+<label>כחול: חודשים בלי פעילות<input id="s_hb" type="number" min="0" max="36" value="${c.health.blue}"></label><label>צהוב: חודשים בלי פעילות<input id="s_hy" type="number" min="0" max="36" value="${c.health.yellow}"></label>
+<label>אדום: חודשים לפני סוף החברות<input id="s_hr" type="number" min="0" max="36" value="${c.health.red}"></label></div><p class="note">צבע החברות: ירוק כשיש פעילות לאחרונה, כחול ואז צהוב כשעובר זמן בלי פעילות רשומה, ואדום כשהחברות עומדת להסתיים או הסתיימה. שינוי תקופת החברות חל על אישורים וחידושים מעכשיו, ולא משנה תאריכים קיימים.</p>
 <label class="q">טקסט הפתיחה בטופס<textarea id="s_intro" rows="3" maxlength="1000">${E(c.intro)}</textarea></label>
 <label class="q">מייל להתראה על בקשה חדשה (שורה לכל כתובת)<textarea id="s_notify" rows="2" dir="ltr">${E(c.notify.join('\n'))}</textarea></label><p class="note">${D.mail ? 'בלי כתובת, ההתראה נשלחת למנהל הראשי.' : 'שליחת מיילים עוד לא מחוברת. צריך להגדיר BREVO_API_KEY או RESEND_API_KEY ב-Netlify.'}</p></div>
 <div class="card"><h2>שדות הטופס</h2><p class="sub">לכל שדה אפשר לשנות כותרת, לקבוע אם חובה לענות עליו, לשכפל אותו או להסיר אותו מהטופס. אפשר גם להוסיף שדות חדשים. שם, דוא"ל וסוג הבקשה תמיד בטופס ותמיד חובה, כי המערכת לא יכולה לעבוד בלעדיהם. השינויים נשמרים בלחיצה על "שמירת ההגדרות".</p><div id="fieldsBox"></div></div>
@@ -275,7 +331,7 @@ ${cs.filter((x) => x.who === w).map((x) => `<div class="frow new"><label>כות�
   drawFields();
   $('sf').onsubmit = async (e) => { e.preventDefault(); sync(); const L = (k) => $('s_' + k).value.split('\n').map((x) => x.trim()).filter(Boolean);
     const cats = []; for (const l of $('s_cats').value.split('\n').map((x) => x.trim()).filter(Boolean)) { if (/^[-–•*]/.test(l)) { if (!cats.length) return ($('sf').querySelector('.bad').textContent = 'תת-קטגוריה צריכה לבוא אחרי שורה עם שם קטגוריה'); cats.at(-1).items.push(l.replace(/^[-–•*]\s*/, '')); } else cats.push({ name: l, items: [] }); }
-    try { D.config = (await api('admin/config', 'PUT', { cats, extras: L('extras'), fields: Object.fromEntries(fs.map((f) => [f.k, { label: f.label, req: f.req, off: !!f.off }])), custom: cs, open: $('s_open').checked, intro: $('s_intro').value, notify: L('notify'), ...Object.fromEntries(LISTS.map(([k]) => [k, L(k)])) })).config; toast('ההגדרות נשמרו'); $('sf').querySelector('.bad').textContent = ''; } catch (x) { $('sf').querySelector('.bad').textContent = x.message; } };
+    try { D.config = (await api('admin/config', 'PUT', { cats, term: +$('s_term').value, health: { blue: +$('s_hb').value, yellow: +$('s_hy').value, red: +$('s_hr').value }, extras: L('extras'), fields: Object.fromEntries(fs.map((f) => [f.k, { label: f.label, req: f.req, off: !!f.off }])), custom: cs, open: $('s_open').checked, intro: $('s_intro').value, notify: L('notify'), ...Object.fromEntries(LISTS.map(([k]) => [k, L(k)])) })).config; toast('ההגדרות נשמרו'); $('sf').querySelector('.bad').textContent = ''; } catch (x) { $('sf').querySelector('.bad').textContent = x.message; } };
 }
 
 // ---------- managers ----------

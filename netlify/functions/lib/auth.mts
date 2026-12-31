@@ -1,5 +1,5 @@
 import { scryptSync, randomBytes, timingSafeEqual, createHmac } from "node:crypto";
-import { get, put, putNew, list, type User } from "./store.mts";
+import { get, put, putNew, list, type User, type Vol, type MAuth } from "./store.mts";
 
 const HOURS = 12;
 export const COOKIE = "itcb_ab";
@@ -39,6 +39,29 @@ export async function whoIs(req: Request): Promise<User | null> {
     return u && u.v === d.v ? u : null; // a password change or reset raises v and ends old sessions
   } catch { return null; }
 }
+
+// ---- members: a separate cookie, so a member session can never pass for a manager's
+const MCOOKIE = "itcb_ab_m";
+export async function memberCookie(id: string, v: number, secure: boolean) {
+  const p = Buffer.from(JSON.stringify({ m: id, v, e: Date.now() + HOURS * 36e5 })).toString("base64url");
+  return `${MCOOKIE}=${p}.${mac(await sessionKey(), "m:" + p).toString("base64url")}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=${HOURS * 3600}${secure ? "; Secure" : ""}`;
+}
+export const clearMember = `${MCOOKIE}=; Path=/api; HttpOnly; SameSite=Strict; Max-Age=0`;
+export async function whoMember(req: Request): Promise<Vol | null> {
+  const raw = (req.headers.get("cookie") || "").split(/;\s*/).find((c) => c.startsWith(MCOOKIE + "="))?.slice(MCOOKIE.length + 1);
+  const [p, sig] = (raw || "").split(".");
+  if (!p || !sig) return null;
+  const want = mac(await sessionKey(), "m:" + p), got = Buffer.from(sig, "base64url");
+  if (want.length !== got.length || !timingSafeEqual(want, got)) return null;
+  try {
+    const d = JSON.parse(Buffer.from(p, "base64url").toString());
+    if (d.e <= Date.now() || !/^[\w-]{36}$/.test(d.m)) return null;
+    const a = await get<MAuth>("mauth/" + d.m), v = await get<Vol>("vol/" + d.m);
+    return a && v && a.v === d.v && a.v > 0 && !v.inactive ? v : null; // a new password ends old sessions; a member marked not active is signed out
+  } catch { return null; }
+}
+/** One-time link to choose a password: it stops working once a password is chosen with it. */
+export const setToken = async (id: string, v: number) => createHmac("sha256", await sessionKey()).update(`setpw:${id}:${v}`).digest("base64url").slice(0, 32);
 
 const fp = (pw: string) => createHmac("sha256", "admin-reset").update(pw).digest("hex");
 /**

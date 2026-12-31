@@ -30,7 +30,7 @@ export async function start(port = 0, mail = true) {
       const a = await handler(new Request("http://" + q.headers.host + q.url, { method: q.method, headers: q.headers, body: ["GET", "HEAD"].includes(q.method) ? undefined : Buffer.concat(c) }), { ip: q.headers["x-test-ip"] || "127.0.0.1", deploy: { context: "production" } });
       r.writeHead(a.status, Object.fromEntries(a.headers)); return r.end(Buffer.from(await a.arrayBuffer()));
     }
-    let f = q.url.split("?")[0]; f = path.join(pub, f === "/" ? "index.html" : f === "/admin" ? "admin.html" : f);
+    let f = q.url.split("?")[0]; f = path.join(pub, f === "/" ? "index.html" : f === "/admin" ? "admin.html" : f === "/me" ? "me.html" : f);
     if (!f.startsWith(pub) || !fs.existsSync(f)) { r.writeHead(404); return r.end(); }
     r.writeHead(200, { "content-type": (T[path.extname(f)] || "application/octet-stream") + ";charset=utf-8", "content-security-policy": csp }); fs.createReadStream(f).pipe(r);
   });

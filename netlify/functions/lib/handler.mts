@@ -1,8 +1,8 @@
 import type { Context } from "@netlify/functions";
 import { randomUUID, createHmac, timingSafeEqual } from "node:crypto";
-import { useContext, get, put, putNew, del, list, putBytes, getBytes, type App, type AppStatus, type Vol, type User, type FileRef, type Ev, type EventType, type Doc } from "./store.mts";
-import { hashPw, checkPw, tempPw, cleanPw, cleanEmail, sessionCookie, clearCookie, whoIs, ensureAdmin, isLocked, miss, forgive, envReset, primeReset, sessionKey } from "./auth.mts";
-import { config, saveConfig, appFields, readFile, NO_ISTQB, EMAIL, today, isDate, plusYear, heDate } from "./rules.mts";
+import { useContext, get, put, putNew, del, list, putBytes, getBytes, type App, type AppStatus, type Vol, type User, type Act, type MAuth, type FileRef, type Ev, type EventType, type Doc } from "./store.mts";
+import { hashPw, checkPw, tempPw, cleanPw, cleanEmail, sessionCookie, clearCookie, whoIs, ensureAdmin, isLocked, miss, forgive, envReset, primeReset, sessionKey, memberCookie, clearMember, whoMember, setToken } from "./auth.mts";
+import { config, saveConfig, appFields, readFile, NO_ISTQB, EMAIL, today, isDate, plusTerm, heDate, doneBy, health } from "./rules.mts";
 import { appPage, appBody, mailWrap, E, KIND, ST, REC } from "./render.mts";
 import { send, mailReady } from "./mail.mts";
 import { zip } from "./zip.mts";
@@ -23,9 +23,9 @@ async function byLink(r: unknown): Promise<Vol | null> {
   return want.length === got.length && timingSafeEqual(want, got) ? get<Vol>("vol/" + id) : null;
 }
 
-async function quota(ip: string): Promise<boolean> { // a visitor can send 5 requests a day
-  const k = "quota/" + createHmac("sha256", "quota").update(ip).digest("hex").slice(0, 32), d = today(), r = await get<{ d: string; n: number }>(k), n = r?.d === d ? r.n : 0;
-  if (n >= 5) return false;
+async function quota(ip: string, what = "quota", max = 5): Promise<boolean> { // a visitor can send 5 forms a day, and ask for a few links
+  const k = what + "/" + createHmac("sha256", what).update(ip).digest("hex").slice(0, 32), d = today(), r = await get<{ d: string; n: number }>(k), n = r?.d === d ? r.n : 0;
+  if (n >= max) return false;
   await put(k, { d, n: n + 1 }); return true;
 }
 async function saveFile(f: { name: string; type: string; bytes: Uint8Array }, label: string): Promise<FileRef> {
@@ -38,6 +38,9 @@ async function filesOf(refs: FileRef[]) {
   for (const x of refs) { const bytes = x.url ? null : await getBytes("file/" + x.id); if (bytes) out.push({ name: x.name, bytes }); }
   return out;
 }
+const renewalsOf = (v: Vol) => v.events.filter((e) => e.type === "renewed").map((e) => e.d).sort();
+const lastYear = <T extends { d: string }>(l: T[]) => { const x = new Date(today() + "T00:00:00Z"); x.setUTCFullYear(x.getUTCFullYear() - 1); const from = x.toISOString().slice(0, 10); return l.filter((e) => e.d >= from); };
+const setLink = async (origin: string, id: string, v: number) => `${origin}/me?t=${id}.${await setToken(id, v)}`;
 const logoUrl = (origin: string) => origin + "/assets/itcb-logo.png";
 
 /** Approval: a first request opens a card, a renewal extends the existing one by a year. */
@@ -48,11 +51,11 @@ async function approve(a: App, who: string): Promise<Vol> {
   const docs: Doc[] = a.files.map((x) => ({ ...x, cat: x.label, note: "צורף לטופס", t: Date.now(), who: `${f.first} ${f.last}` }));
   if (!v) {
     const since = a.kind === "new" || !f.joinYear ? now : `${f.joinYear}-01-01`;
-    v = { id: randomUUID(), first: f.first, last: f.last, email: f.email, phone: f.phone, work: f.work, role: f.role, since, until: plusYear(now), inactive: false, hours: f.hours, recommender: f.recommender, wantItcb: [], wantIstqb: [], cert: "", manifest: [], notes: "", events: [], docs: [], created: Date.now() };
+    v = { id: randomUUID(), first: f.first, last: f.last, email: f.email, phone: f.phone, work: f.work, role: f.role, since, until: plusTerm(now), inactive: false, hours: f.hours, recommender: f.recommender, wantItcb: [], wantIstqb: [], cert: "", manifest: [], notes: "", events: [], docs: [], created: Date.now() };
     if (a.kind === "new") v.events.push(ev("joined", "הצטרף/ה ל-AB", who, now, { note: `הבקשה אושרה${a.review?.s3 ? " אחרי הצבעת ה-EB" : ""}. החברות בתוקף עד ${heDate(v.until)}` }));
     else v.events.push(ev("joined", "חבר/ה ב-AB משנת " + since.slice(0, 4), who, since, { note: "לפי שנת ההצטרפות שבטופס. אפשר לעדכן את התאריך המדויק בכרטיס" }), ev("renewed", "חידוש חברות", who, now, { note: "בתוקף עד " + heDate(v.until) }));
   } else {
-    v.until = plusYear(v.until > now ? v.until : now); v.inactive = false;
+    v.until = plusTerm(v.until > now ? v.until : now); v.inactive = false;
     Object.assign(v, { first: f.first, last: f.last, email: f.email, phone: f.phone, work: f.work, role: f.role });
     v.events.push(ev("renewed", "חידוש חברות", who, now, { note: "בתוקף עד " + heDate(v.until) }));
   }
@@ -97,15 +100,27 @@ async function route(req: Request, context: Context): Promise<Response> {
   if (is("GET", "form")) { const { notify, docCats, ...pub } = cfg; return json({ ...pub, noIstqb: NO_ISTQB }); }
   if (is("GET", "renew")) {
     const v = await byLink(url.searchParams.get("r"));
-    return v ? json({ first: v.first, last: v.last, work: v.work, role: v.role, email: v.email, phone: v.phone, joinYear: +v.since.slice(0, 4), until: v.until }) : err("הקישור לא תקין. אפשר למלא את הטופס הרגיל", 404);
+    if (!v) return err("הקישור לא תקין. אפשר לבקש קישור חדש או למלא את הטופס ידנית", 404);
+    return json({ first: v.first, last: v.last, work: v.work, role: v.role, email: v.email, phone: v.phone, joinYear: +v.since.slice(0, 4), since: v.since, until: v.until, renewals: renewalsOf(v), logged: lastYear(doneBy(v, await list<Act>("act/"))) });
+  }
+  // Renewal starts from the member's email: the personal link goes to that address, so nobody sees a member's details by typing their email.
+  if (is("POST", "renew-link")) {
+    const email = cleanEmail(b.email);
+    if (!EMAIL.test(email)) return err("כתובת הדוא\"ל לא תקינה");
+    if (!mailReady()) return json({ mail: false });
+    if (!(await quota(context.ip || "?", "rlink", 8))) return err("נשלחו יותר מדי בקשות היום. אפשר לנסות שוב מחר", 429);
+    const v = (await list<Vol>("vol/")).find((x) => x.email === email && !x.inactive);
+    if (v) await send({ to: [email], subject: "הקישור האישי שלך לחידוש החברות ב-AB של ITCB", html: mailWrap(`<p>שלום ${E(v.first)},</p><p>ביקשת לחדש את החברות שלך בקבוצת ה-AB של ITCB. בקישור הבא הטופס כבר ממולא בפרטים שלך:</p><p><a href="${E(await renewLink(url.origin, v))}">לטופס חידוש החברות</a></p><p>לא ביקשת? אפשר להתעלם מהמייל הזה.</p>`) });
+    return json({ mail: true }); // the same answer whether or not the address is a member's
   }
   if (is("POST", "apply")) {
     if (b.website) return json({ ok: true }, 201); // hidden field: only bots fill it
     if (!cfg.open) return err("הטופס סגור כרגע להגשות", 403);
     const kind = b.kind === "renew" ? "renew" : b.kind === "new" ? "new" : null;
     if (!kind) return err("צריך לבחור את סוג הבקשה: הצטרפות או חידוש חברות");
-    const f = appFields(b, kind, cfg); if (typeof f === "string") return err(f);
     const linked = b.r ? await byLink(b.r) : null;
+    const f = appFields(b, kind, cfg, kind === "renew" && !!linked); if (typeof f === "string") return err(f);
+    if (kind === "renew" && linked) { f.joinYear = +linked.since.slice(0, 4); f.logged = lastYear(doneBy(linked, await list<Act>("act/"))).map(({ d, title, hours }) => ({ d, title, ...(hours ? { hours } : {}) })); }
     let cv = null;
     if (b.cv) { cv = readFile(b.cv, ["pdf", "doc", "docx"]); if (typeof cv === "string") return err(cv); }
     else if (kind === "new" && cfg.fields.cv.req) return err("צריך לצרף קובץ קורות חיים (PDF או Word)");
@@ -135,6 +150,62 @@ async function route(req: Request, context: Context): Promise<Response> {
   }
   if (is("POST", "logout")) return json({ ok: true }, 200, { "set-cookie": clearCookie });
 
+  // ---------- members' personal area ----------
+  if (p[0] === "m") {
+    const secure = url.protocol === "https:", ip = context.ip || "?";
+    if (is("POST", "m", "login")) {
+      const email = cleanEmail(b.email);
+      if (await isLocked(ip, "m:" + email)) return err("יותר מדי ניסיונות. אפשר לנסות שוב בעוד 15 דקות", 429);
+      const v = EMAIL.test(email) ? (await list<Vol>("vol/")).find((x) => x.email === email) ?? null : null, a = v ? await get<MAuth>("mauth/" + v.id) : null;
+      const ok = checkPw(cleanPw(b.password), a && a.v > 0 ? a : { salt: "x", hash: "00".repeat(64) }); // same work for an unknown address
+      if (!v || !a || a.v < 1 || !ok) { await miss(ip, "m:" + email); return err("האימייל או הסיסמה שגויים", 401); }
+      if (v.inactive) return err("החברות שלך מסומנת כלא פעילה. אפשר לפנות למנהל קבוצת ה-AB", 403);
+      await forgive(ip, "m:" + email); a.lastLogin = Date.now(); await put("mauth/" + v.id, a);
+      return json({ ok: true }, 200, { "set-cookie": await memberCookie(v.id, a.v, secure) });
+    }
+    if (is("POST", "m", "logout")) return json({ ok: true }, 200, { "set-cookie": clearMember });
+    // Choosing a password, from the invitation or the "forgot" link. The link works once.
+    if (is("POST", "m", "set")) {
+      const [id, sig] = String(b.t ?? "").split("."), pw = cleanPw(b.password);
+      const v = /^[\w-]{36}$/.test(id || "") ? await get<Vol>("vol/" + id) : null, a = v ? await get<MAuth>("mauth/" + v.id) : null;
+      const want = Buffer.from(await setToken(id || "x", a?.v ?? -1)), got = Buffer.from(sig || "");
+      if (!v || !a || v.inactive || want.length !== got.length || !timingSafeEqual(want, got)) return err("הקישור לא תקין או שכבר נעשה בו שימוש. אפשר לבקש קישור חדש", 403);
+      if (pw.length < 10) return err("הסיסמה צריכה להיות באורך 10 תווים לפחות");
+      const next: MAuth = { ...a, ...hashPw(pw), v: a.v + 1, lastLogin: Date.now() }; await put("mauth/" + v.id, next);
+      return json({ ok: true }, 200, { "set-cookie": await memberCookie(v.id, next.v, secure) });
+    }
+    if (is("POST", "m", "forgot")) {
+      const email = cleanEmail(b.email);
+      if (!EMAIL.test(email)) return err("כתובת הדוא\"ל לא תקינה");
+      if (!mailReady()) return err("שליחת מיילים עוד לא מחוברת. אפשר לבקש קישור חדש ממנהל קבוצת ה-AB", 503);
+      if (!(await quota(ip, "forgot", 8))) return err("נשלחו יותר מדי בקשות היום. אפשר לנסות שוב מחר", 429);
+      const v = (await list<Vol>("vol/")).find((x) => x.email === email && !x.inactive), a = v ? await get<MAuth>("mauth/" + v.id) : null;
+      if (v && a) await send({ to: [email], subject: "בחירת סיסמה חדשה לאזור האישי – AB של ITCB", html: mailWrap(`<p>שלום ${E(v.first)},</p><p>כדי לבחור סיסמה חדשה לאזור האישי שלך:</p><p><a href="${E(await setLink(url.origin, v.id, a.v))}">לבחירת סיסמה</a></p><p>הקישור עובד פעם אחת. לא ביקשת? אפשר להתעלם מהמייל הזה.</p>`) });
+      return json({ ok: true }); // the same answer whether or not the address has an account
+    }
+    const mv = await whoMember(req);
+    if (!mv) return err("נדרשת כניסה", 401);
+    const acts = await list<Act>("act/");
+    const profile = async (v: Vol) => { const done = doneBy(v, acts), open = (await list<App>("app/")).filter((a) => a.volId === v.id && OPEN.includes(a.st)).sort((x, y) => y.created - x.created)[0];
+      return { first: v.first, last: v.last, email: v.email, phone: v.phone, work: v.work, role: v.role, since: v.since, until: v.until, health: health(v, done, cfg.health), renewals: renewalsOf(v), done,
+        planned: acts.filter((a) => a.members.includes(v.id) && (a.status === "planned" || a.status === "active")).map((a) => ({ title: a.title, item: a.item || a.cat, start: a.actStart || a.planStart, end: a.planEnd, status: a.status })),
+        docs: v.docs.map((d) => ({ id: d.id, name: d.name, cat: d.cat, t: d.t, size: d.size, ...(d.url ? { url: d.url } : {}) })), pending: open ? { kind: open.kind, st: open.st, created: open.created } : null, renewUrl: `/?r=${v.id}.${await sign(v.id)}` }; };
+    if (is("GET", "m", "me")) return json({ me: await profile(mv) });
+    if (is("PUT", "m", "me")) {
+      const o = { phone: txt(b.phone, 20), work: txt(b.work, 80), role: txt(b.role, 80) };
+      if (o.phone && !/^[\d+\-() ]{9,20}$/.test(o.phone)) return err("מספר הטלפון לא תקין");
+      const N: Record<string, string> = { phone: "טלפון", work: "מקום עבודה", role: "תפקיד" }, changed = Object.keys(N).filter((k) => (o as any)[k] !== (mv as any)[k]).map((k) => N[k]);
+      if (changed.length) { Object.assign(mv, o); mv.events.push(ev("updated", "פרטים עודכנו באזור האישי", `${mv.first} ${mv.last}`, today(), { note: changed.join(", ") })); await put("vol/" + mv.id, mv); }
+      return json({ me: await profile(mv) });
+    }
+    if (is("GET", "m", "file", "*")) { // only the member's own documents
+      const ref = mv.docs.find((x) => x.id === p[2] && !x.url), bytes = ref ? await getBytes("file/" + ref.id) : null;
+      if (!ref || !bytes) return err("הקובץ לא נמצא", 404);
+      return new Response(bytes as BodyInit, { headers: { "content-type": ref.type, "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(ref.name)}`, "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+    }
+    return err("לא נמצא", 404);
+  }
+
   // ---------- signed in (every user is a manager) ----------
   const me = await whoIs(req);
   if (!me) return err("נדרשת כניסה", 401);
@@ -151,7 +222,26 @@ async function route(req: Request, context: Context): Promise<Response> {
   if (me.mustChange) return err("צריך לבחור סיסמה חדשה לפני שממשיכים", 403);
   if (p[0] !== "admin") return err("לא נמצא", 404);
 
-  if (is("GET", "admin", "all")) return json({ apps: await list<App>("app/"), vols: await list<Vol>("vol/"), config: cfg, mail: mailReady(), today: today() });
+  if (is("GET", "admin", "all")) return json({ apps: await list<App>("app/"), vols: await list<Vol>("vol/"), acts: await list<Act>("act/"), logins: Object.fromEntries((await list<MAuth>("mauth/")).map((a) => [a.id, { set: a.v > 0, invited: a.invited ?? null, lastLogin: a.lastLogin ?? null }])), config: cfg, mail: mailReady(), today: today() });
+
+  // ---- activities: what is done, who is assigned, when (planned and actual)
+  if (p[1] === "acts") {
+    const read = async (): Promise<Omit<Act, "id" | "created" | "by"> | string> => {
+      const ids = new Set((await list<Vol>("vol/")).map((v) => v.id)), d = (x: unknown) => (x ? (isDate(x) ? x : null) : "");
+      const o = { title: txt(b.title, 160), cat: txt(b.cat, 80), item: txt(b.item, 160), planStart: d(b.planStart), planEnd: d(b.planEnd), actStart: d(b.actStart), actEnd: d(b.actEnd), hours: Number(b.hours) > 0 && Number(b.hours) <= 1000 ? Number(b.hours) : 0,
+        members: [...new Set<string>(Array.isArray(b.members) ? b.members.filter((x: unknown) => typeof x === "string" && ids.has(x)) : [])], status: ["planned", "active", "done", "cancelled"].includes(b.status) ? b.status : "planned", notes: txt(b.notes, 2000) };
+      if (!o.title) return "חסר שם לפעילות";
+      if ([o.planStart, o.planEnd, o.actStart, o.actEnd].includes(null)) return "אחד התאריכים לא תקין";
+      if ((o.planStart && o.planEnd && o.planEnd < o.planStart) || (o.actStart && o.actEnd && o.actEnd < o.actStart)) return "תאריך הסיום מוקדם מתאריך ההתחלה";
+      if (o.status === "done" && !(o.actEnd || o.planEnd || o.actStart || o.planStart)) return "לפעילות שהסתיימה צריך לפחות תאריך אחד";
+      return o as Omit<Act, "id" | "created" | "by">;
+    };
+    if (is("POST", "admin", "acts")) { const o = await read(); if (typeof o === "string") return err(o); const a: Act = { id: randomUUID(), created: Date.now(), by: me.name, ...o }; await put("act/" + a.id, a); return json({ act: a }, 201); }
+    const a = p[2] ? await get<Act>("act/" + p[2]) : null;
+    if (!a) return err("הפעילות לא נמצאה", 404);
+    if (is("PUT", "admin", "acts", "*")) { const o = await read(); if (typeof o === "string") return err(o); Object.assign(a, o); await put("act/" + a.id, a); return json({ act: a }); }
+    if (is("DELETE", "admin", "acts", "*")) { await del("act/" + a.id); return json({ ok: true }); }
+  }
   if (is("PUT", "admin", "config")) { const e = await saveConfig(b); return e ? err(e) : json({ config: await config() }); }
 
   // ---- files: only for a signed-in manager
@@ -243,7 +333,7 @@ async function route(req: Request, context: Context): Promise<Response> {
     if (o.email && !EMAIL.test(o.email)) return "כתובת הדוא\"ל לא תקינה";
     if (!isDate(o.since)) return "צריך לבחור תאריך הצטרפות";
     if (o.until && !isDate(o.until)) return "תאריך התוקף לא תקין";
-    o.until ||= plusYear(o.since);
+    o.until ||= plusTerm(o.since);
     if (o.until < o.since) return "תאריך התוקף מוקדם מתאריך ההצטרפות";
     return o;
   };
@@ -294,7 +384,7 @@ async function route(req: Request, context: Context): Promise<Response> {
         m1: "", m2: "", m3: "", m4: "", m5: "", cert: "", certWhich: "", heard: list_(r.heard), heardOther: txt(r.heardOther, 300), recommender: txt(r.recommender, 80), hours: txt(r.hours, 40),
         wantItcb: list_(r.wantItcb), wantItcbOther: txt(r.wantItcbOther, 600), wantIstqb: list_(r.wantIstqb), wantIstqbOther: txt(r.wantIstqbOther, 600), commit: !!r.commit };
       let v = vols.find((x) => (email && x.email === email) || nameKey(x.first, x.last) === nameKey(first, last)) ?? null;
-      const old = `${+r.d.slice(0, 4) + 1}-12-31`, until = fixed ? (old >= now ? fixed : old) : twoYears ? old : plusYear(r.d), isNew = !v;
+      const old = `${+r.d.slice(0, 4) + 1}-12-31`, until = fixed ? (old >= now ? fixed : old) : twoYears ? old : plusTerm(r.d), isNew = !v;
       if (!v) {
         const since = kind === "new" || !stated ? r.d : `${stated}-01-01`;
         v = { id: randomUUID(), first, last, email, phone: f.phone, work: f.work, role: f.role, since, until, inactive: false, hours: f.hours, recommender: f.recommender, wantItcb: [], wantIstqb: [], cert: "", manifest: [], notes: "", events: [], docs: [], created: Date.now() };
@@ -357,14 +447,14 @@ async function route(req: Request, context: Context): Promise<Response> {
       const apps = (await list<App>("app/")).filter((a) => a.volId === v.id);
       for (const f of [...v.docs, ...apps.flatMap((a) => a.files)]) await del("file/" + f.id);
       for (const a of apps) await del("app/" + a.id);
-      await del("vol/" + v.id); return json({ ok: true });
+      await del("mauth/" + v.id); await del("vol/" + v.id); return json({ ok: true });
     }
     if (is("POST", "admin", "vols", "*", "events")) {
       const type = b.type === "volunteered" ? "volunteered" : b.type === "renewed" ? "renewed" : "note", title = txt(b.title, 160), d = b.d || today();
       if (!isDate(d)) return err("התאריך לא תקין");
       if (type !== "renewed" && !title) return err(type === "volunteered" ? "צריך לכתוב או לבחור את הפעילות" : "ההערה ריקה");
       const hours = Number(b.hours);
-      if (type === "renewed") { v.until = plusYear(d > v.until || b.from === "date" ? d : v.until); v.inactive = false; v.events.push(ev("renewed", "חידוש חברות", me.name, d, { note: ["בתוקף עד " + heDate(v.until), txt(b.note, 600)].filter(Boolean).join(". ") })); }
+      if (type === "renewed") { v.until = plusTerm(d > v.until || b.from === "date" ? d : v.until); v.inactive = false; v.events.push(ev("renewed", "חידוש חברות", me.name, d, { note: ["בתוקף עד " + heDate(v.until), txt(b.note, 600)].filter(Boolean).join(". ") })); }
       else v.events.push(ev(type, title, me.name, d, { ...(txt(b.note, 600) ? { note: txt(b.note, 600) } : {}), ...(type === "volunteered" && hours > 0 && hours <= 500 ? { hours } : {}) }));
       return save();
     }
@@ -390,10 +480,20 @@ async function route(req: Request, context: Context): Promise<Response> {
       return save();
     }
     if (is("GET", "admin", "vols", "*", "link")) return json({ link: await renewLink(url.origin, v) });
+    // Invitation to the personal area: a one-time link to choose a password. Sent by email when mail works, and always shown to the manager.
+    if (is("POST", "admin", "vols", "*", "login-invite")) {
+      if (!v.email) return err("בכרטיס אין כתובת דוא\"ל, ובלעדיה אי אפשר להיכנס לאזור האישי");
+      if (v.inactive) return err("החבר/ה מסומן/ת כלא פעיל/ה. מחזירים לפעיל לפני שמזמינים", 409);
+      const a = (await get<MAuth>("mauth/" + v.id)) ?? { id: v.id, salt: "", hash: "", v: 0 }; a.invited = Date.now(); await put("mauth/" + v.id, a);
+      const link = await setLink(url.origin, v.id, a.v);
+      const warn = b.email === false ? "לא נשלח מייל" : await send({ to: [v.email], replyTo: me.email, subject: "האזור האישי שלך ב-AB של ITCB", html: mailWrap(`<p>שלום ${E(v.first)},</p><p>נפתח לך אזור אישי במערכת של קבוצת ה-AB של ITCB. שם אפשר לראות את פרטי החברות, את הפעילויות שלך, ולחדש את החברות.</p><p><a href="${E(link)}">לבחירת סיסמה ולכניסה</a></p><p>הקישור עובד פעם אחת. אחר כך נכנסים עם כתובת הדוא"ל והסיסמה שבחרת.</p>`) });
+      v.events.push(ev("note", a.v > 0 ? "נשלח קישור לבחירת סיסמה חדשה לאזור האישי" : "הוזמן/ה לאזור האישי", me.name)); await put("vol/" + v.id, v);
+      return json({ vol: v, link, sent: !warn, warn, login: { set: a.v > 0, invited: a.invited, lastLogin: a.lastLogin ?? null } });
+    }
     if (is("POST", "admin", "vols", "*", "invite")) {
       if (!v.email) return err("בכרטיס אין כתובת דוא\"ל");
       const link = await renewLink(url.origin, v);
-      const e = await send({ to: [v.email], replyTo: me.email, subject: "חידוש החברות שלך ב-AB של ITCB", html: mailWrap(`<p>שלום ${E(v.first)},</p><p>החברות שלך בקבוצת ה-AB של ITCB בתוקף עד ${E(heDate(v.until))}. כדי לחדש אותה לשנה נוספת, יש למלא את טופס החידוש. הפרטים שלך כבר מולאו בו:</p><p><a href="${E(link)}">לטופס חידוש החברות</a></p>`) });
+      const e = await send({ to: [v.email], replyTo: me.email, subject: "חידוש החברות שלך ב-AB של ITCB", html: mailWrap(`<p>שלום ${E(v.first)},</p><p>החברות שלך בקבוצת ה-AB של ITCB בתוקף עד ${E(heDate(v.until))}. כדי לחדש אותה, יש למלא את טופס החידוש. הפרטים שלך כבר מולאו בו:</p><p><a href="${E(link)}">לטופס חידוש החברות</a></p>`) });
       if (e) return err(e, 502);
       v.events.push(ev("note", "נשלחה בקשת חידוש במייל", me.name)); return save();
     }

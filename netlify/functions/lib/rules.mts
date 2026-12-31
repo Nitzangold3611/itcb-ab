@@ -1,5 +1,5 @@
 // The form's option lists and the checks on what a candidate sends.
-import { get, put, type Fields } from "./store.mts";
+import { get, put, type Fields, type Vol, type Act } from "./store.mts";
 
 export const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const ITCB = ["שיווק", "יצירת בחינות", "יצירת שאלות לבחינה", "אקרדיטציה", "שמירה בבחינות", "כתיבת שאלות לבחינת ההסמכה באנגלית", "כתיבת שאלות לבחינת ההסמכה בעברית", "סקירה של שאלות לבחינת ההסמכה באנגלית", "סקירה של תרגום שאלות לבחינת ההסמכה", "שופט/ת בתחרות הבדיקות הישראלית ISTC", "עורך/ת תוכן במגזין \"עולם הבדיקות\"", "מוביל פעילויות מיטאפים/וובינרים בקהילת הבודקים TESTIL", "סדנאות הכנה לראיונות עבודה לבוגרי קורסים", "השתתפות בוועדת מעסיקים/סילבוסים של משרד התעסוקה", "הקלטה וקידום פודקאסטים", "הקלטה וקידום ערוץ הטיקטוק"];
@@ -15,10 +15,12 @@ export interface Config {
   istqb: string[]; docCats: string[];
   fields: Labels; // heading and must/optional of every question, after the manager's changes
   custom: Custom[];
+  term: number; // length of a membership, in years
+  health: { blue: number; yellow: number; red: number }; // months without activity for blue / yellow, and months before the end of membership for red
   notify: string[]; open: boolean;
 }
 export const DEFAULTS: Config = {
-  intro: "החברות ב-AB תקפה לשנה מיום ההצטרפות. בתום השנה יש למלא את הטופס מחדש ולהגישו למנהל קבוצת ה-AB של ITCB.",
+  intro: "החברות ב-AB תקפה לשנתיים מיום ההצטרפות. בתום התקופה יש למלא את טופס החידוש ולהגישו למנהל קבוצת ה-AB של ITCB.",
   commit: ["להשתתף בפגישות AB (לפחות ב-50% מהפגישות בכל שנה)", "להיות פעיל בארגון – למשל: על ידי היענות לקריאות של חברי ה-EB לפעילויות ספציפיות או יוזמה של פעילויות נוספות (בכפוף לאישור ה-EB)"],
   hours: ["שעה בשבוע", "שעתיים בשבוע", "ארבע שעות בשבוע"],
   heard: ["פרסום", "מקום עבודה", "מכר", "קיבלתי הזמנה"],
@@ -35,7 +37,7 @@ export const DEFAULTS: Config = {
   extras: ["אקסטרא (כבונוס ולא כשדה חובה)", "שופט בתחרות הבדיקות -sutc", "שופט בתחרות בדיקות האוטומציה itac", "עורך במגזין ״עולם הבדיקות", "חבר בצוות הפודקאסט (מראיין, עורך פרק)"],
   prevItcb: [], wantItcb: [], istqb: ISTQB,
   docCats: ["קורות חיים", "מניפסט", "תעודה", "הסכם / התחייבות", "אחר"],
-  notify: [], open: true, fields: {}, custom: [],
+  notify: [], open: true, fields: {}, custom: [], term: 2, health: { blue: 9, yellow: 15, red: 3 },
 };
 export const MANIFEST = ["רקע על המועמד/ת", "\"אני מאמין\" – עמדות על מקצוע הבדיקות בארץ ובעולם", "דברים שהיית מעוניינ/ת לשפר ביחס למקצוע ו/או ITCB", "מדוע אהיה המועמד/ת המתאימ/ה לתפקיד?", "מה הן תוכניותיי בארגון במידה ואתקבל?"];
 
@@ -53,6 +55,7 @@ export const FIELDS: Record<string, FieldDef> = {
   hours: { label: "השקעת זמן שבועית לפעילות הארגון", req: true, who: "new" }, cv: { label: "נא לצרף קובץ קו\"ח (בפורמט PDF או WORD)", req: true, who: "new" },
   prevItcb: { label: "פעילויות קודמות ב-ITCB (מתקופת חידוש החברות האחרונה)", req: true, who: "renew" }, prevIstqb: { label: "פעילויות קודמות ב-ISTQB (מתקופת חידוש החברות האחרונה)", req: true, who: "renew" },
   wantItcb: { label: "תחומי התנדבות רצויים מבחינתך ב-ITCB", req: true, who: "all" }, wantExtra: { label: "פעילויות אקסטרה", req: false, who: "all" },
+  prevDetail: { label: "מה עשית בתחום הזה?", req: false, who: "renew" },
   wantIstqb: { label: "פעילויות רצויות מבחינתך ב-ISTQB", req: true, who: "new" }, contribute: { label: "היכן לדעתך תוכל/י לתרום בארגון ITCB", req: false, who: "renew" },
   commit: { label: "בתקופת חברותי, אני מתחייב/ת:", req: true, who: "all" },
 };
@@ -60,9 +63,13 @@ export type Labels = Record<string, { label: string; req: boolean; off?: boolean
 /** A question the manager added in the settings. */
 export interface Custom { id: string; label: string; type: "text" | "long" | "select" | "multi"; options: string[]; req: boolean; who: "all" | "new" | "renew" }
 
+const OLD_INTRO = "החברות ב-AB תקפה לשנה מיום ההצטרפות. בתום השנה יש למלא את הטופס מחדש ולהגישו למנהל קבוצת ה-AB של ITCB.";
+let TERM = 2;
 export async function config(): Promise<Config> {
   // The flat activity lists that were saved before categories existed are not used any more: their content is in the default categories above.
   const c: Config = { ...DEFAULTS, ...((await get<Partial<Config>>("config/form")) ?? {}) };
+  if (c.intro === OLD_INTRO) c.intro = DEFAULTS.intro; // the opening text from when membership was for one year
+  TERM = c.term;
   const saved = c.fields ?? {}; c.fields = {};
   for (const [k, d] of Object.entries(FIELDS)) { const off = !d.lock && !!saved[k]?.off; c.fields[k] = { label: saved[k]?.label || d.label, req: d.lock ? true : off ? false : saved[k]?.req ?? d.req, off }; }
   c.wantItcb = [...new Set(c.cats.flatMap((x) => x.items))]; c.prevItcb = [...new Set([...c.wantItcb, ...c.extras])];
@@ -84,6 +91,12 @@ export async function saveConfig(b: any): Promise<string | null> {
     const f: Labels = {};
     for (const [k, d] of Object.entries(FIELDS)) { const x = b.fields[k] ?? c.fields[k], label = String(x?.label ?? "").trim().slice(0, 300); if (!label) return `לשדה "${d.label}" חסרה כותרת`; f[k] = { label, req: d.lock ? true : !!x.req, off: d.lock ? false : !!x.off }; }
     next.fields = f;
+  }
+  if (b.term !== undefined) { const t = Number(b.term); if (![1, 2, 3, 4, 5].includes(t)) return "תקופת החברות צריכה להיות בין שנה לחמש שנים"; next.term = t; }
+  if (b.health !== undefined) {
+    const h = { blue: Number(b.health?.blue), yellow: Number(b.health?.yellow), red: Number(b.health?.red) };
+    if (![h.blue, h.yellow, h.red].every((n) => Number.isFinite(n) && n >= 0 && n <= 36) || h.yellow < h.blue) return "ספי הצבעים לא תקינים: מספרי חודשים בין 0 ל-36, והצהוב לא קטן מהכחול";
+    next.health = h;
   }
   if (b.custom !== undefined) {
     if (!Array.isArray(b.custom) || b.custom.length > 30) return "אפשר להוסיף עד 30 שדות";
@@ -108,10 +121,11 @@ export async function saveConfig(b: any): Promise<string | null> {
 const txt = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/[\u202a-\u202e\u2066-\u2069]/g, "").trim().slice(0, max) : "");
 const picks = (v: unknown, allowed: string[]) => (Array.isArray(v) ? allowed.filter((x) => v.includes(x)) : []);
 /** Returns the cleaned answers, or a message that says what is missing. */
-export function appFields(b: any, kind: "new" | "renew", c: Config): Fields | string {
+/** known: the renewal came through the member's personal link, so the system already has the joining date. */
+export function appFields(b: any, kind: "new" | "renew", c: Config, known = false): Fields | string {
   const f: Fields = {
     first: txt(b.first, 40), last: txt(b.last, 40), work: txt(b.work, 80), role: txt(b.role, 80), email: txt(b.email, 120).toLowerCase(), phone: txt(b.phone, 20), joinYear: Number(b.joinYear) || 0,
-    prevItcb: [], prevItcbOther: "", prevIstqb: [], prevIstqbOther: "", contribute: "",
+    prevItcb: [], prevItcbOther: "", prevIstqb: [], prevIstqbOther: "", contribute: "", prevNotes: {},
     m1: "", m2: "", m3: "", m4: "", m5: "", cert: "", certWhich: "", heard: [], heardOther: "", recommender: "", hours: "",
     wantItcb: picks(b.wantItcb, c.wantItcb), wantExtra: picks(b.wantExtra, c.extras), wantItcbOther: txt(b.wantItcbOther, 300), wantIstqb: [], wantIstqbOther: "", commit: b.commit === true,
   };
@@ -123,12 +137,14 @@ export function appFields(b: any, kind: "new" | "renew", c: Config): Fields | st
   if (e) return e;
   if (!EMAIL.test(f.email)) return "כתובת הדוא\"ל לא תקינה";
   if (f.phone && !/^[\d+\-() ]{9,20}$/.test(f.phone)) return "מספר הטלפון לא תקין";
-  if (f.joinYear ? !Number.isInteger(f.joinYear) || f.joinYear < 2004 || f.joinYear > year + 1 : must("joinYear")) return `צריך לבחור: ${F.joinYear.label}`;
+  if (kind === "renew" && !known && (f.joinYear ? !Number.isInteger(f.joinYear) || f.joinYear < 2004 || f.joinYear > year + 1 : must("joinYear"))) return `צריך לבחור: ${F.joinYear.label}`;
+  if (kind === "new") f.joinYear = 0; // a new candidate has no joining year yet: it is set on approval
   if (kind === "renew") {
     f.prevItcb = picks(b.prevItcb, c.prevItcb); f.prevItcbOther = txt(b.prevItcbOther, 300);
     f.prevIstqb = picks(b.prevIstqb, c.istqb); f.prevIstqbOther = txt(b.prevIstqbOther, 300); f.contribute = txt(b.contribute, 2000);
     if (must("prevItcb") && !f.prevItcb.length && !f.prevItcbOther) return "צריך לסמן לפחות פעילות קודמת אחת ב-ITCB, או לכתוב ב\"אחר\"";
     if (must("prevIstqb") && !f.prevIstqb.length && !f.prevIstqbOther) return "צריך לסמן לפחות פעילות קודמת אחת ב-ISTQB, או לכתוב ב\"אחר\"";
+    for (const it of f.prevItcb) { const n = txt(b.prevNotes?.[it], 300); if (n) f.prevNotes![it] = n; else if (must("prevDetail")) return `חסר פירוט: מה עשית ב"${it}"`; }
     e = need("contribute"); if (e) return e;
   } else {
     for (const k of ["m1", "m2", "m3", "m4", "m5"] as const) { f[k] = txt(b[k], 4000); if (must(k) && !f[k]) return `חסרה תשובה במניפסט: ${F[k].label}`; }
@@ -170,5 +186,32 @@ export function readFile(v: any, only?: string[]): { name: string; type: string;
 // ---- dates
 export const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jerusalem" }).format(new Date());
 export const isDate = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v));
-export const plusYear = (d: string) => { const x = new Date(d + "T00:00:00Z"); x.setUTCFullYear(x.getUTCFullYear() + 1); return x.toISOString().slice(0, 10); };
+/** The end of a membership that starts (or is renewed) on this date. */
+export const plusTerm = (d: string) => { const x = new Date(d + "T00:00:00Z"); x.setUTCFullYear(x.getUTCFullYear() + TERM); return x.toISOString().slice(0, 10); };
 export const heDate = (d: string | number) => (typeof d === "number" ? new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", dateStyle: "short", timeStyle: "short" }).format(d) : d.split("-").reverse().join("."));
+
+// ---- what a member did, and the colour of their membership
+export interface Done { d: string; title: string; hours?: number; act?: string }
+/** Everything on record for one member: volunteering noted on the card, and activities they were assigned to that started or ended. */
+export function doneBy(v: Vol, acts: Act[], now = today()): Done[] {
+  const out: Done[] = v.events.filter((e) => e.type === "volunteered").map((e) => ({ d: e.d, title: e.title, ...(e.hours ? { hours: e.hours } : {}) }));
+  for (const a of acts) {
+    if (!a.members.includes(v.id) || (a.status !== "done" && a.status !== "active")) continue;
+    const d = a.status === "done" ? a.actEnd || a.planEnd || a.actStart || a.planStart : a.actStart || a.planStart;
+    if (d && d <= now) out.push({ d, title: [a.title, a.item || a.cat].filter(Boolean).join(" · "), ...(a.hours ? { hours: a.hours } : {}), act: a.id });
+  }
+  return out.sort((x, y) => y.d.localeCompare(x.d));
+}
+const months = (from: string, to: string) => (Date.parse(to) - Date.parse(from)) / (30.4375 * 864e5);
+export interface Health { color: "green" | "blue" | "yellow" | "red" | "off"; text: string; last: string | null; idle: number; left: number }
+/** green: active lately. blue / yellow: a while with nothing on record. red: membership about to end, or ended. */
+export function health(v: Vol, done: Done[], h: Config["health"], now = today()): Health {
+  const last = done[0]?.d ?? null, renewed = v.events.filter((e) => e.type === "renewed" && e.d <= now).map((e) => e.d).sort().pop();
+  const from = last ?? (renewed && renewed > v.since ? renewed : v.since), idle = Math.max(0, months(from, now)), left = months(now, v.until);
+  const m = (n: number) => (n < 1 ? "פחות מחודש" : n < 1.5 ? "חודש" : `${Math.round(n)} חודשים`);
+  if (v.inactive) return { color: "off", text: "לא פעיל/ה", last, idle, left };
+  if (left < 0) return { color: "red", text: "החברות פגה. צריך לחדש", last, idle, left };
+  if (left <= h.red) return { color: "red", text: `החברות מסתיימת בעוד ${m(left)}. זה הזמן לחדש`, last, idle, left };
+  const what = last ? `הפעילות האחרונה הייתה לפני ${m(idle)}` : `עוד לא נרשמה פעילות, ${m(idle)} מאז ${renewed && renewed > v.since ? "החידוש" : "ההצטרפות"}`;
+  return { color: idle >= h.yellow ? "yellow" : idle >= h.blue ? "blue" : "green", text: last && idle < h.blue ? `פעיל/ה: ${what}` : what, last, idle, left };
+}

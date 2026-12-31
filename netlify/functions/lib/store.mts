@@ -13,6 +13,8 @@ export interface Fields {
   m1: string; m2: string; m3: string; m4: string; m5: string; cert: "yes" | "no" | ""; certWhich: string;
   heard: string[]; heardOther: string; recommender: string; hours: string;
   wantItcb: string[]; wantExtra?: string[] /* optional extra activities; missing on older requests */; wantItcbOther: string; wantIstqb: string[]; wantIstqbOther: string; commit: boolean;
+  prevNotes?: Record<string, string>; // renewal: what the member did in each previous activity they ticked
+  logged?: { d: string; title: string; hours?: number }[]; // renewal through a personal link: the activities the system had on record at that moment
   x?: { id: string; label: string; v: string | string[] }[]; // answers to questions the manager added, each kept with its heading at the time
 }
 /** The three approval steps of a request to join: manager feedback, Zoom interview, Executive Board vote (a free-text summary). */
@@ -27,6 +29,10 @@ export interface Vol {
   hours: string; recommender: string; wantItcb: string[]; wantIstqb: string[]; cert: string; manifest: string[]; notes: string;
   events: Ev[]; docs: Doc[]; created: number;
 }
+/** An activity the manager runs: what it is, who is assigned, and when (planned and actual). */
+export interface Act { id: string; title: string; cat: string; item: string; planStart: string; planEnd: string; actStart: string; actEnd: string; hours: number; members: string[]; status: "planned" | "active" | "done" | "cancelled"; notes: string; created: number; by: string }
+/** A member's sign-in to the personal area. Kept apart from the card, so the card never carries a password hash. v 0 = invited, password not chosen yet. */
+export interface MAuth { id: string; salt: string; hash: string; v: number; invited?: number; lastLogin?: number }
 export interface User { email: string; name: string; role: "admin"; salt: string; hash: string; v: number; mustChange: boolean; created: number; lastLogin?: number }
 
 let name = "itcb-ab-dev";

@@ -1,8 +1,8 @@
 import type { Context } from "@netlify/functions";
 import { randomUUID, createHmac, timingSafeEqual } from "node:crypto";
-import { useContext, get, put, putNew, del, list, putBytes, getBytes, type App, type AppStatus, type Vol, type User, type Act, type MAuth, type FileRef, type Ev, type EventType, type Doc } from "./store.mts";
+import { useContext, get, put, putNew, del, list, putBytes, getBytes, type App, type AppStatus, type Vol, type User, type Act, type Meet, type Att, type MAuth, type FileRef, type Ev, type EventType, type Doc } from "./store.mts";
 import { hashPw, checkPw, tempPw, cleanPw, cleanEmail, sessionCookie, clearCookie, whoIs, ensureAdmin, isLocked, miss, forgive, envReset, primeReset, sessionKey, memberCookie, clearMember, whoMember, setToken } from "./auth.mts";
-import { config, saveConfig, appFields, readFile, NO_ISTQB, EMAIL, today, isDate, plusTerm, heDate, doneBy, health } from "./rules.mts";
+import { config, saveConfig, appFields, readFile, NO_ISTQB, EMAIL, today, isDate, plusTerm, heDate, doneBy, health, attendance } from "./rules.mts";
 import { appPage, appBody, mailWrap, E, KIND, ST, REC } from "./render.mts";
 import { send, mailReady } from "./mail.mts";
 import { zip } from "./zip.mts";
@@ -185,9 +185,10 @@ async function route(req: Request, context: Context): Promise<Response> {
     }
     const mv = await whoMember(req);
     if (!mv) return err("נדרשת כניסה", 401);
-    const acts = await list<Act>("act/");
+    const acts = await list<Act>("act/"), meets = await list<Meet>("meet/");
     const profile = async (v: Vol) => { const done = doneBy(v, acts), open = (await list<App>("app/")).filter((a) => a.volId === v.id && OPEN.includes(a.st)).sort((x, y) => y.created - x.created)[0];
-      return { first: v.first, last: v.last, email: v.email, phone: v.phone, work: v.work, role: v.role, since: v.since, until: v.until, health: health(v, done, cfg.health), renewals: renewalsOf(v), done,
+      return { first: v.first, last: v.last, email: v.email, phone: v.phone, work: v.work, role: v.role, since: v.since, until: v.until, health: health(v, done, cfg.health), renewals: renewalsOf(v), done, attendance: attendance(v.id, meets),
+        meetings: meets.filter((m) => m.att[v.id]).sort((x, y) => y.d.localeCompare(x.d)).map((m) => ({ d: m.d, title: m.title, att: m.att[v.id] })),
         planned: acts.filter((a) => a.members.includes(v.id) && (a.status === "planned" || a.status === "active")).map((a) => ({ title: a.title, item: a.item || a.cat, start: a.actStart || a.planStart, end: a.planEnd, status: a.status })),
         docs: v.docs.map((d) => ({ id: d.id, name: d.name, cat: d.cat, t: d.t, size: d.size, ...(d.url ? { url: d.url } : {}) })), pending: open ? { kind: open.kind, st: open.st, created: open.created } : null, renewUrl: `/?r=${v.id}.${await sign(v.id)}` }; };
     if (is("GET", "m", "me")) return json({ me: await profile(mv) });
@@ -222,7 +223,7 @@ async function route(req: Request, context: Context): Promise<Response> {
   if (me.mustChange) return err("צריך לבחור סיסמה חדשה לפני שממשיכים", 403);
   if (p[0] !== "admin") return err("לא נמצא", 404);
 
-  if (is("GET", "admin", "all")) return json({ apps: await list<App>("app/"), vols: await list<Vol>("vol/"), acts: await list<Act>("act/"), logins: Object.fromEntries((await list<MAuth>("mauth/")).map((a) => [a.id, { set: a.v > 0, invited: a.invited ?? null, lastLogin: a.lastLogin ?? null }])), config: cfg, mail: mailReady(), today: today() });
+  if (is("GET", "admin", "all")) return json({ apps: await list<App>("app/"), vols: await list<Vol>("vol/"), acts: await list<Act>("act/"), meets: await list<Meet>("meet/"), logins: Object.fromEntries((await list<MAuth>("mauth/")).map((a) => [a.id, { set: a.v > 0, invited: a.invited ?? null, lastLogin: a.lastLogin ?? null }])), config: cfg, mail: mailReady(), today: today() });
 
   // ---- activities: what is done, who is assigned, when (planned and actual)
   if (p[1] === "acts") {
@@ -242,11 +243,35 @@ async function route(req: Request, context: Context): Promise<Response> {
     if (is("PUT", "admin", "acts", "*")) { const o = await read(); if (typeof o === "string") return err(o); Object.assign(a, o); await put("act/" + a.id, a); return json({ act: a }); }
     if (is("DELETE", "admin", "acts", "*")) { await del("act/" + a.id); return json({ ok: true }); }
   }
+  // ---- AB meetings: details, summary, papers, attendance
+  if (p[1] === "meets") {
+    const read = async (): Promise<Pick<Meet, "d" | "time" | "place" | "title" | "agenda" | "summary" | "decisions" | "tasks" | "att"> | string> => {
+      const ids = new Set((await list<Vol>("vol/")).map((v) => v.id)), att: Record<string, Att> = {};
+      if (b.att && typeof b.att === "object") for (const [k, x] of Object.entries(b.att)) if (ids.has(k) && ["yes", "no", "excused"].includes(x as string)) att[k] = x as Att;
+      const o = { d: isDate(b.d) ? (b.d as string) : "", time: /^([01]\d|2[0-3]):[0-5]\d$/.test(b.time) ? (b.time as string) : "", place: txt(b.place, 200), title: txt(b.title, 160), agenda: txt(b.agenda, 4000), summary: txt(b.summary, 20000), decisions: txt(b.decisions, 6000), tasks: txt(b.tasks, 6000), att };
+      if (!o.title) return "חסר נושא לישיבה";
+      if (!o.d) return "חסר תאריך לישיבה";
+      if (b.time && !o.time) return "השעה לא תקינה";
+      return o;
+    };
+    if (is("POST", "admin", "meets")) { const o = await read(); if (typeof o === "string") return err(o); const m: Meet = { id: randomUUID(), created: Date.now(), by: me.name, docs: [], ...o }; await put("meet/" + m.id, m); return json({ meet: m }, 201); }
+    const m = p[2] ? await get<Meet>("meet/" + p[2]) : null;
+    if (!m) return err("הישיבה לא נמצאה", 404);
+    const save = async () => { await put("meet/" + m.id, m); return json({ meet: m }); };
+    if (is("PUT", "admin", "meets", "*")) { const o = await read(); if (typeof o === "string") return err(o); Object.assign(m, o); return save(); }
+    if (is("POST", "admin", "meets", "*", "docs")) {
+      const f = readFile(b.file); if (typeof f === "string") return err(f);
+      if (m.docs.length >= 20) return err("הגעת למספר המסמכים המרבי לישיבה (20)", 409);
+      m.docs.push({ ...(await saveFile(f, "ישיבה")), cat: "ישיבה", note: txt(b.note, 300), t: Date.now(), who: me.name }); return save();
+    }
+    if (is("DELETE", "admin", "meets", "*", "docs", "*")) { const d = m.docs.find((x) => x.id === p[4]); if (!d) return err("המסמך לא נמצא", 404); m.docs = m.docs.filter((x) => x !== d); await del("file/" + d.id); return save(); }
+    if (is("DELETE", "admin", "meets", "*")) { for (const d of m.docs) await del("file/" + d.id); await del("meet/" + m.id); return json({ ok: true }); }
+  }
   if (is("PUT", "admin", "config")) { const e = await saveConfig(b); return e ? err(e) : json({ config: await config() }); }
 
   // ---- files: only for a signed-in manager
   if (is("GET", "admin", "file", "*")) {
-    const refs: FileRef[] = [...(await list<App>("app/")).flatMap((a) => a.files), ...(await list<Vol>("vol/")).flatMap((v) => v.docs)];
+    const refs: FileRef[] = [...(await list<App>("app/")).flatMap((a) => a.files), ...(await list<Vol>("vol/")).flatMap((v) => v.docs), ...(await list<Meet>("meet/")).flatMap((m) => m.docs)];
     const ref = refs.find((x) => x.id === p[2]), bytes = ref ? await getBytes("file/" + ref.id) : null;
     if (!ref || !bytes) return err("הקובץ לא נמצא", 404);
     return new Response(bytes as BodyInit, { headers: { "content-type": ref.type, "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(ref.name)}`, "cache-control": "no-store", "x-content-type-options": "nosniff" } });

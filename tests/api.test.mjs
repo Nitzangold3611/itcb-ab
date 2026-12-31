@@ -243,6 +243,29 @@ test("membership colour: green when active lately, blue then yellow with nothing
   assert.match(health(V({ events: [vol("2026-03-01")] }), [{ d: "2026-03-01", title: "x" }], H, now).text, /לפני 10 חודשים/);
 });
 
+test("AB meetings: details, summary, papers and attendance; attendance reaches the card data and the member's own area", async () => {
+  const mk = async (n) => (await call("POST", "admin/vols", { first: n, last: "ישיבות", email: `${n}@meet.example.com`, since: "2025-01-10" }, admin)).d.vol, [v1, v2] = [await mk("gimel"), await mk("dalet")], now = (await all()).today;
+  const M = (o) => call("POST", "admin/meets", { title: "ישיבת AB רבעון 4", d: now, time: "18:30", place: "Zoom", agenda: "סדר יום", ...o }, admin);
+  for (const [o, re] of [[{ title: " " }, /חסר נושא/], [{ d: "מחר" }, /חסר תאריך/], [{ time: "25:00" }, /השעה/]]) assert.match((await M(o)).d.error, re);
+  assert.equal((await call("POST", "admin/meets", { title: "x", d: now })).s, 401);
+  const m = (await M({ att: { [v1.id]: "yes", [v2.id]: "maybe", "no-such-id": "yes" } })).d.meet; assert.deepEqual(m.att, { [v1.id]: "yes" }); assert.equal(m.by, "ניצן גולדנברג"); assert.deepEqual(m.docs, []);
+  const up = await call("PUT", "admin/meets/" + m.id, { ...m, summary: "סיכום הישיבה", decisions: "לאשר תקציב", tasks: "להכין מצגת", att: { [v1.id]: "yes", [v2.id]: "excused" } }, admin); assert.equal(up.d.meet.summary, "סיכום הישיבה"); assert.equal(up.d.meet.att[v2.id], "excused");
+  await M({ title: "ישיבה קודמת", d: "2026-09-01", att: { [v1.id]: "no", [v2.id]: "no" } }); await M({ title: "ישיבה ישנה", d: "2025-06-01", att: { [v1.id]: "no" } }); await M({ title: "ישיבה עתידית", d: "2030-01-01", att: { [v1.id]: "yes" } });
+  const { attendance } = await import("./.build/rules.mjs"), ms = (await all()).meets; assert.equal(ms.length, 4);
+  assert.deepEqual(attendance(v1.id, ms, now), { held: 2, came: 1, pct: 50 }); assert.deepEqual(attendance(v2.id, ms, now), { held: 2, came: 0, pct: 0 }); assert.deepEqual(attendance("nobody", ms, now), { held: 0, came: 0, pct: null });
+  // papers: only a signed-in manager opens them; deleting removes the file
+  const d = await call("POST", `admin/meets/${m.id}/docs`, { file: { name: "פרוטוקול.pdf", data: PDF }, note: "פרוטוקול" }, admin); assert.equal(d.d.meet.docs.length, 1); const fid = d.d.meet.docs[0].id; assert.equal(d.d.meet.summary, "סיכום הישיבה");
+  assert.match((await call("POST", `admin/meets/${m.id}/docs`, { file: { name: "x.exe", data: PDF } }, admin)).d.error, /סוג הקובץ/);
+  assert.equal((await call("GET", "admin/file/" + fid, null, admin)).d.toString(), "%PDF-1.4 test"); assert.equal((await call("GET", "admin/file/" + fid)).s, 401);
+  // the member sees own attendance, never the summary or the papers
+  const inv = await call("POST", `admin/vols/${v1.id}/login-invite`, {}, admin), mc = (await call("POST", "m/set", { t: new URL(inv.d.link).searchParams.get("t"), password: "Meeting-Pass-1" })).c, me = (await call("GET", "m/me", null, mc)).d.me;
+  assert.deepEqual(me.attendance, { held: 2, came: 1, pct: 50 }); assert.deepEqual(me.meetings.map((x) => [x.title, x.att]), [["ישיבה עתידית", "yes"], ["ישיבת AB רבעון 4", "yes"], ["ישיבה קודמת", "no"], ["ישיבה ישנה", "no"]]); assert.equal(JSON.stringify(me).includes("סיכום הישיבה"), false);
+  assert.equal((await call("GET", "m/file/" + fid, null, mc)).s, 404); assert.equal((await call("GET", "admin/file/" + fid, null, mc)).s, 401);
+  assert.equal((await call("DELETE", `admin/meets/${m.id}/docs/${fid}`, null, admin)).d.meet.docs.length, 0); assert.equal((await call("GET", "admin/file/" + fid, null, admin)).s, 404);
+  const d2 = (await call("POST", `admin/meets/${m.id}/docs`, { file: { name: "מצגת.pdf", data: PDF } }, admin)).d.meet.docs[0].id; assert.equal((await call("DELETE", "admin/meets/" + m.id, null, admin)).s, 200); assert.equal((await call("GET", "admin/file/" + d2, null, admin)).s, 404); assert.equal((await call("PUT", "admin/meets/" + m.id, m, admin)).s, 404);
+  for (const x of (await all()).meets) await call("DELETE", "admin/meets/" + x.id, null, admin);
+});
+
 test("settings: membership term and colour thresholds", async () => {
   const put = (b) => call("PUT", "admin/config", b, admin); assert.equal((await call("GET", "form")).d.term, 2); assert.deepEqual((await all()).config.health, { blue: 9, yellow: 15, red: 3 });
   assert.equal((await put({ term: 7 })).s, 400); assert.equal((await put({ health: { blue: 10, yellow: 5, red: 3 } })).s, 400); assert.equal((await put({ health: { blue: 4, yellow: 8, red: 2 }, term: 1 })).s, 200);

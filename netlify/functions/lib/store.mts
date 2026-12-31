@@ -31,6 +31,9 @@ export interface Vol {
 }
 /** An activity the manager runs: what it is, who is assigned, and when (planned and actual). */
 export interface Act { id: string; title: string; cat: string; item: string; planStart: string; planEnd: string; actStart: string; actEnd: string; hours: number; members: string[]; status: "planned" | "active" | "done" | "cancelled"; notes: string; created: number; by: string }
+/** An AB meeting (four a year): what was planned, what was said and decided, its papers, and who came. att holds only the members who were on the list. */
+export type Att = "yes" | "no" | "excused";
+export interface Meet { id: string; d: string; time: string; place: string; title: string; agenda: string; summary: string; decisions: string; tasks: string; docs: Doc[]; att: Record<string, Att>; created: number; by: string }
 /** A member's sign-in to the personal area. Kept apart from the card, so the card never carries a password hash. v 0 = invited, password not chosen yet. */
 export interface MAuth { id: string; salt: string; hash: string; v: number; invited?: number; lastLogin?: number }
 export interface User { email: string; name: string; role: "admin"; salt: string; hash: string; v: number; mustChange: boolean; created: number; lastLogin?: number }

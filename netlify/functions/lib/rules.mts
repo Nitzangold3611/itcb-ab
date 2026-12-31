@@ -192,6 +192,11 @@ export const heDate = (d: string | number) => (typeof d === "number" ? new Intl.
 
 // ---- what a member did, and the colour of their membership
 export interface Done { d: string; title: string; hours?: number; act?: string }
+/** Attendance at the AB meetings of the last 12 months that already took place and where the member was on the list. The commitment is half of them. */
+export function attendance(id: string, meets: { d: string; att: Record<string, string> }[], now = today()) {
+  const from = `${+now.slice(0, 4) - 1}${now.slice(4)}`, mine = meets.filter((m) => m.d <= now && m.d > from && m.att[id]), came = mine.filter((m) => m.att[id] === "yes").length;
+  return { held: mine.length, came, pct: mine.length ? Math.round((came / mine.length) * 100) : null as number | null };
+}
 /** Everything on record for one member: volunteering noted on the card, and activities they were assigned to that started or ended. */
 export function doneBy(v: Vol, acts: Act[], now = today()): Done[] {
   const out: Done[] = v.events.filter((e) => e.type === "volunteered").map((e) => ({ d: e.d, title: e.title, ...(e.hours ? { hours: e.hours } : {}) }));
